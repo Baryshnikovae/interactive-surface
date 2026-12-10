@@ -3,18 +3,32 @@ from __future__ import annotations
 
 import base64
 import re
+from collections import OrderedDict
+from threading import Lock
 from time import monotonic
+from uuid import uuid4
 
 import cv2
 import numpy as np
 from fastapi import APIRouter, Depends, HTTPException, Response
 
-from .recognition_profiles import BYTE_LIMIT, FRAME_LIMIT, for_condition, settings
+from .recognition_profiles import BYTE_LIMIT, FRAME_LIMIT, for_condition, polygon, settings
 from .recognition_runtime import jpeg
-from .recognition_v2 import Geometry, colour_mask, polygon_mask
+from .geometry import transform
+from .recognition_v2 import Geometry, PlateTracker, colour_mask, colour_range, detect_plate, polygon_mask, rectangle
 
 
 def router(c, authorized):
+    previews = OrderedDict()
+    preview_lock = Lock()
+    working_frames = OrderedDict()
+    frame_lock = Lock()
+
+    def sample(key):
+        with frame_lock:
+            if key in working_frames:
+                return working_frames[key]
+        return c.profiles.sample(key)
     api=APIRouter(prefix="/api/recognition-v2",dependencies=[Depends(authorized)])
 
     @api.get("")
@@ -31,7 +45,7 @@ def router(c, authorized):
     @api.get("/frame/{key}")
     def frame(key:str):
         try:
-            _,image=c.profiles.sample(key)
+            _,image=sample(key)
         except (ValueError,OSError) as exc:
             raise HTTPException(404,str(exc)) from exc
         return Response(image,media_type="image/jpeg",headers={"Cache-Control":"no-store"})
@@ -41,10 +55,11 @@ def router(c, authorized):
         try:
             action=data.get("action","save")
             with c.lock:
-                if action=="apply" and (not c.verified or not c.camera.status()["ready"]):
+                if action in ("apply", "apply-and-use") and (not c.verified or not c.camera.status()["ready"]):
                     raise ValueError("Сначала настройте рабочую зону и камеру")
                 values=c.profiles.edit(data.get("id"),data.get("revision"),data["name"],data["mode"],
-                                       data.get("draft"),action,c.v2_signature())
+                                       data.get("draft"),"apply" if action=="apply-and-use" else action,
+                                       c.v2_signature(),route=action=="apply-and-use")
             return values
         except (ValueError,TypeError,KeyError,OSError) as exc:
             raise HTTPException(400,str(exc)) from exc
@@ -110,6 +125,17 @@ def router(c, authorized):
                 context={"condition":str(data.get("condition","")).strip()[:64],
                          "signature":c.v2_signature(),"frame_id":seq,"quad":points,
                          "matrix":matrix.tolist()}
+            if data.get("temporary"):
+                profile_id = data["profile_id"]
+                if profile_id not in c.profiles.read()["profiles"]:
+                    raise ValueError("Профиль не найден")
+                key = uuid4().hex
+                entry = {"id":key,"profile_id":profile_id,"context":context,"annotations":[]}
+                with frame_lock:
+                    working_frames[key] = (entry,jpeg(source))
+                    if len(working_frames)>8:
+                        working_frames.popitem(last=False)
+                return entry
             entry=c.profiles.capture(data["profile_id"],jpeg(source),context)
             if data.get("empty"):
                 entry=c.profiles.annotate(entry["id"],[{"kind":"background"}])
@@ -139,6 +165,50 @@ def router(c, authorized):
         except (ValueError,TypeError,KeyError,OSError) as exc:
             raise HTTPException(400,str(exc)) from exc
 
+    @api.post("/learn-plate")
+    def learn_plate(data: dict):
+        try:
+            profile = c.profiles.read()["profiles"][data["profile_id"]]
+            meta, encoded = sample(data["id"])
+            if meta.get("profile_id") != profile["id"] and data["id"] not in profile["samples"]:
+                raise ValueError("Снимок не относится к этой настройке")
+            points = np.asarray(polygon(data["points"]))
+            source = cv2.imdecode(np.frombuffer(encoded,np.uint8),cv2.IMREAD_COLOR)
+            if source is None:
+                raise ValueError("Кадр повреждён")
+            config = settings(data.get("draft", profile["draft"]))
+            mode = profile["mode"]
+            condition = config["map_condition"]
+            active = for_condition(config)
+            geom = Geometry(meta["context"]["quad"],np.asarray(meta["context"]["matrix"]),active["aspect"])
+            # Learn colour from the interior and dimensions from the detected outline.
+            center = points.mean(axis=0)
+            interior = center + .40 * (points-center)
+            if mode != "shape":
+                hsv = cv2.cvtColor(source,cv2.COLOR_BGR2HSV)
+                active["positive"] = [colour_range(hsv[polygon_mask(hsv.shape,interior)>0])]
+            search = {**active,"mode":mode,"footprint":None,"zones":[],"negative":[],
+                      "limits":{"min_ratio":1.15,"max_ratio":20.,"shape_quality":.60}}
+            candidates,_,_ = detect_plate(source,search,geom)
+            expected = transform(geom.matrix,points)*geom.scale
+            target,_,length,width = rectangle(expected)
+            matches = [p for p in candidates if not p["partial"] and
+                       np.linalg.norm(np.subtract(p["center"],target)) < max(.012,length*.18)]
+            if not matches:
+                raise ValueError("Грани не видны. Положите пластинку целиком в кадре и обведите её плотнее.")
+            best = min(matches,key=lambda p: np.linalg.norm(np.subtract(p["center"],target)))
+            measured = [float(np.linalg.norm(np.subtract(best["a"],best["b"]))),2*best["half_width"]]
+            if not .65 <= measured[0]/length <= 1.18 or not .42 <= measured[1]/width <= 1.18:
+                raise ValueError("Найденный контур выходит за рамку. Обведите пластинку целиком, не захватывая руку.")
+            active["footprint"] = measured
+            if condition:
+                config["conditions"][condition] = settings(active,include_conditions=False)
+            else:
+                config.update(active)
+            return settings(config)
+        except (ValueError,TypeError,KeyError,OSError,cv2.error) as exc:
+            raise HTTPException(400,str(exc)) from exc
+
     @api.post("/inspect")
     def inspect(data:dict):
         try:
@@ -149,7 +219,7 @@ def router(c, authorized):
                 raise ValueError("Неизвестный режим")
             meta=None
             if data.get("id"):
-                meta,encoded=c.profiles.sample(data["id"])
+                meta,encoded=sample(data["id"])
                 source=cv2.imdecode(np.frombuffer(encoded,np.uint8),cv2.IMREAD_COLOR)
                 points,matrix=meta["context"]["quad"],np.asarray(meta["context"]["matrix"])
                 seq=meta["context"]["frame_id"]
@@ -162,8 +232,30 @@ def router(c, authorized):
                 raise ValueError("Кадр повреждён")
             before=monotonic()
             bg=c.recognition_v2.background(profile,config["map_condition"]) if mode=="shape" and config["map_condition"] else None
-            result=c.recognition_v2.inspect(source,config,mode,Geometry(points,matrix,config["aspect"]),
-                                            background=bg,include_masks=bool(data.get("masks")))
+            preview = data.get("preview")
+            tracked_preview = (meta is None and mode != "hand" and isinstance(preview,str)
+                               and re.fullmatch(r"[a-f0-9]{36}",preview))
+            if tracked_preview:
+                result = {"candidates": [], "masks": {}}
+                geometry = Geometry(points,matrix,config["aspect"])
+                signature = (profile["id"],mode,c.v2_signature(),config)
+                with preview_lock:
+                    old = previews.get(preview)
+                    if old is None or old[0] != signature or stamp-old[2] > 1:
+                        old = (signature,PlateTracker(single=bool(config.get("footprint"))),0,None,[])
+                    _,tracker,last_stamp,last_seq,objects = old
+                    if seq != last_seq and stamp >= last_stamp:
+                        candidates,_,_ = detect_plate(source,{**config,"mode":mode},geometry,background=bg)
+                        objects = tracker.update(candidates,stamp,geometry,preview)
+                        previews[preview] = signature,tracker,stamp,seq,objects
+                        previews.move_to_end(preview)
+                        if len(previews)>16:
+                            previews.popitem(last=False)
+                    result["game_contours"] = [obj["camera_corners"] for obj in objects if obj["eligible"]]
+                    result["tracking"] = next((obj["state"] for obj in objects if obj["eligible"]),"lost")
+            else:
+                result=c.recognition_v2.inspect(source,config,mode,Geometry(points,matrix,config["aspect"]),
+                                                background=bg,include_masks=bool(data.get("masks")))
             result.update(frame_id=seq,ms=round(1000*(monotonic()-before),2))
             if meta is None:
                 result["image"]=base64.b64encode(jpeg(source)).decode()

@@ -55,6 +55,9 @@ def settings(data, *, include_conditions=True):
     if not isinstance(zones,list) or len(zones)>32:
         raise ValueError("Допускается до 32 зон исключения")
     result["zones"] = [polygon(z) for z in zones]
+    if data.get("footprint") is not None:
+        length,width = data["footprint"]
+        result["footprint"] = [number(length,.005,1),number(width,.003,1)]
     result["aspect"] = number(data.get("aspect",1.6),.25,8)
     result["map_condition"] = str(data.get("map_condition","")).strip()[:64]
     result["hand_activation"] = data.get("hand_activation","gesture")
@@ -119,7 +122,7 @@ class Profiles:
         with self.lock:
             return deepcopy(self.data)
 
-    def edit(self, profile_id, revision, name, mode, draft=None, action="save", signature=None):
+    def edit(self, profile_id, revision, name, mode, draft=None, action="save", signature=None, *, route=False):
         with self.lock:
             state=deepcopy(self.data)
             profile=state["profiles"].get(profile_id)
@@ -157,6 +160,14 @@ class Profiles:
                                         "signature":signature,"revision":profile["revision"]+1}
             else:
                 raise ValueError("Неизвестное действие")
+            if route:
+                if action != "apply" or profile["archived"]:
+                    raise ValueError("Можно включить только действующий профиль")
+                hand = mode == "hand"
+                for target, ids in state["active"].items():
+                    state["active"][target] = [
+                        key for key in ids if (state["profiles"][key]["applied"]["mode"] == "hand") != hand
+                    ] + [profile["id"]]
             profile["revision"]+=1
             self.commit(state)
             return deepcopy(profile)

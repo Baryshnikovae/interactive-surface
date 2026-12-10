@@ -28,7 +28,8 @@ def test_shape_multiple_colours_and_reject_large_or_clipped():
         assert track.update(found,1.,g,"a")[0]["state"]=="candidate"
         value=track.update(found,1.034,g,"a")[0]
         assert value["eligible"] and abs(value["angle"]-31)<3
-        assert not track.update([],1.068,g,"a")[0]["eligible"]
+        assert track.update([],1.068,g,"a")[0]["state"]=="held"
+        assert not track.update([],1.17,g,"a")[0]["eligible"]
     body=np.full((400,640,3),34,np.uint8)
     cv2.rectangle(body,(100,80),(460,350),(200,200,200),-1)
     assert not detect_plate(body,profile,g)[0]
@@ -136,6 +137,76 @@ def test_simple_setup_and_advanced_page_are_available(tmp_path):
             script = client.get('/recognition-simple.js')
             assert simple.status_code == 200 and 'Настройка управления' in simple.text
             assert advanced.status_code == 200 and 'Распознавание' in advanced.text
-            assert script.status_code == 200 and '/activate' in script.text
+            assert script.status_code == 200 and 'apply-and-use' in script.text
     finally:
         controller.close()
+
+
+def test_calibrated_plate_separates_similar_colour_and_keeps_identity():
+    geometry = Geometry(QUAD, np.eye(3))
+    pink, similar = (150,100,230), (139,102,220)
+    config = {"mode":"colour","positive":[[168,10,95,170,255,255]],
+              "footprint":[110/639,30/399/1.6]}
+
+    def detect(x, angle, overlap=False):
+        frame = np.full((400,640,3),34,np.uint8)
+        points = cv2.boxPoints(((x,190),(110,30),angle)).round().astype(np.int32)
+        cv2.fillConvexPoly(frame,points,pink)
+        if overlap:
+            cv2.ellipse(frame,(x+65,205),(35,28),12,0,360,similar,-1)
+        return detect_plate(frame,config,geometry)[0]
+
+    candidates = detect(260,0,overlap=True)
+    assert candidates and all(candidate["partial"] for candidate in candidates)
+    assert abs(candidates[0]["center"][0]-260/639)<.02
+    tracker = PlateTracker(single=True)
+    assert tracker.update(candidates,.97,geometry,"plate") == []
+    clean = detect(260,0)
+    tracker.update(clean,1.0,geometry,"plate")
+    established = tracker.update(clean,1.034,geometry,"plate")[0]
+    assert established["eligible"]
+    covered = tracker.update(candidates,1.067,geometry,"plate")[0]
+    assert covered["id"] == established["id"] and covered["state"] == "partially_occluded"
+    assert np.allclose(covered["corners"],established["corners"],atol=.003)
+    held = tracker.update(detect(480,0),1.10,geometry,"plate")[0]
+    assert held["id"] == established["id"] and held["state"] == "held"
+    rotated = tracker.update(detect(280,27),1.135,geometry,"plate")[0]
+    assert rotated["id"] == established["id"] and rotated["state"] == "tracked"
+    assert 18 < rotated["angle"] < 29
+    assert tracker.update([],1.27,geometry,"plate") == []
+
+
+def test_working_snapshot_learning_and_atomic_activation(tmp_path, monkeypatch):
+    from time import monotonic
+
+    ctl = Controller(Store(tmp_path/"calibration.json"))
+    try:
+        with TestClient(create_app(controller=ctl,token="test"),headers={"X-Control-Token":"test"}) as client:
+            def post(path, **data):
+                result=client.post("/api/"+path,json=data)
+                assert result.status_code==200,result.text
+                return result.json()
+
+            post("camera/select",id="simulation")
+            post("display/open",id="virtual")
+            post("calibration/complete")
+            ctl.camera_quad = QUAD
+            profile = post("recognition-v2/edit",action="create",name="Пластинка",mode="colour")
+            frame = np.full((400,640,3),34,np.uint8)
+            cv2.rectangle(frame,(205,175),(315,205),(150,100,230),-1)
+            latest = iter(range(50,1000))
+            monkeypatch.setattr(ctl.camera,"get_latest",lambda: (frame,next(latest),monotonic()))
+            snap = post("recognition-v2/capture",profile_id=profile["id"],temporary=True)
+            assert ctl.profiles.read()["profiles"][profile["id"]]["samples"] == []
+            assert client.get("/api/recognition-v2/frame/"+snap["id"]).status_code==200
+            draft = post("recognition-v2/learn-plate",profile_id=profile["id"],id=snap["id"],
+                         points=[[.315,.43],[.50,.43],[.50,.52],[.315,.52]])
+            assert draft["footprint"][0]>.15
+            preview = dict(profile_id=profile["id"],draft=draft,preview="a"*36)
+            assert post("recognition-v2/inspect",**preview)["tracking"]=="lost"
+            assert post("recognition-v2/inspect",**preview)["tracking"]=="tracked"
+            post("recognition-v2/edit",id=profile["id"],revision=profile["revision"],name=profile["name"],
+                 mode="colour",draft=draft,action="apply-and-use")
+            assert ctl.profiles.read()["active"] == {"game":[profile["id"]],"menu":[profile["id"]]}
+    finally:
+        ctl.close()

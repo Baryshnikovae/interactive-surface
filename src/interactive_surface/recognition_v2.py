@@ -11,6 +11,8 @@ from .geometry import transform
 from .recognition import StableTracker
 
 MODES = ("colour", "shape", "hybrid", "hand")
+PLATE_GRACE_SECONDS = .12
+
 LIMITS = {"min_length": .028, "max_length": .35, "min_width": .008,
           "max_width": .16, "min_area": .00025, "max_area": .046,
           "min_ratio": 1.35, "max_ratio": 12., "shape_quality": .72}
@@ -105,11 +107,12 @@ def detect_plate(frame, profile, geometry, *, diagnostic=False, background=None)
         colour = cv2.bitwise_and(positive,cv2.bitwise_not(rejected))
     else:
         positive = rejected = colour = np.zeros((h,w),np.uint8)
+    footprint = profile.get("footprint")
     edge = None
-    if mode in ("shape","hybrid"):
+    if mode in ("shape","hybrid") or footprint:
         grey = cv2.cvtColor(frame,cv2.COLOR_BGR2GRAY)
         edge = cv2.Canny(grey,35,100)
-        if mode == "shape":
+        if mode == "shape" or footprint:
             for band in cv2.split(cv2.cvtColor(frame,cv2.COLOR_BGR2Lab))[1:]:
                 edge |= cv2.Canny(band,18,55)
         support = cv2.dilate(edge,np.ones((5,5),np.uint8))
@@ -123,10 +126,21 @@ def detect_plate(frame, profile, geometry, *, diagnostic=False, background=None)
     else:
         mask = cv2.morphologyEx(colour,cv2.MORPH_OPEN,np.ones((3,3),np.uint8))
         masks = [mask]
+        if footprint and edge is not None:
+            edged = cv2.morphologyEx(edge, cv2.MORPH_CLOSE, np.ones((3,3), np.uint8))
+            masks.append(edged)
+            # If similar colours touch, try the centre of the learnt hue range
+            # as a second proposal. Geometry still decides whether it is a plate.
+            core_ranges = [[hue,max(1,min(2,radius*.45)),s,v,sm,vm]
+                           for hue,radius,s,v,sm,vm in positives]
+            core = cv2.bitwise_and(colour_mask(hsv,core_ranges),cv2.bitwise_not(rejected))
+            masks.append(cv2.morphologyEx(core,cv2.MORPH_OPEN,np.ones((3,3),np.uint8)))
     excluded = [np.asarray(p,np.float32) for p in profile.get("zones",[])]
     candidates, debug = [], []
-    for proposal in masks:
-        contours,_ = cv2.findContours(proposal,cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE)
+    for index, proposal in enumerate(masks):
+        edge_proposal = footprint and mode != "shape" and index == 1
+        retrieval = cv2.RETR_LIST if edge_proposal else cv2.RETR_EXTERNAL
+        contours,_ = cv2.findContours(proposal,retrieval,cv2.CHAIN_APPROX_SIMPLE)
         for cnt in sorted(contours,key=cv2.contourArea,reverse=True)[:48]:
             if cv2.contourArea(cnt)<20:
                 break
@@ -156,6 +170,11 @@ def detect_plate(frame, profile, geometry, *, diagnostic=False, background=None)
             local=np.zeros((bh,bw),np.uint8)
             cv2.drawContours(local,[cnt-[x,y]],-1,255,cv2.FILLED)
             unwanted=cv2.countNonZero(cv2.bitwise_and(local,rejected[y:y+bh,x:x+bw]))/max(cv2.countNonZero(local),1)
+            colour_fraction = cv2.countNonZero(cv2.bitwise_and(local, colour[y:y+bh,x:x+bw]))/max(cv2.countNonZero(local),1)
+            size_match = 1.
+            if footprint:
+                size_match = min(length/footprint[0], footprint[0]/length,
+                                 thickness/footprint[1], footprint[1]/thickness)
             reason = None
             if on_boundary:
                 reason = "За границей рабочей зоны"
@@ -169,7 +188,11 @@ def detect_plate(frame, profile, geometry, *, diagnostic=False, background=None)
                 reason = "Слишком маленький объект"
             elif not limits["min_ratio"]<=ratio<=limits["max_ratio"]:
                 reason = "Пропорции вне допуска"
-            elif mode!="colour" and quality<limits["shape_quality"]:
+            elif edge_proposal and colour_fraction < .55:
+                reason = "Цвет не совпадает"
+            elif footprint and size_match < .72:
+                reason = "Размер отличается от образца"
+            elif (mode!="colour" or footprint) and quality<limits["shape_quality"]:
                 reason = "Недостаточно опоры по сторонам"
             elif mode=="colour" and filled<.55:
                 reason = "Слабое заполнение кадра"
@@ -178,29 +201,52 @@ def detect_plate(frame, profile, geometry, *, diagnostic=False, background=None)
                               "reason":reason,"length":length,"width":thickness,
                               "area":area,"ratio":ratio,"quality":quality})
             # Fragments can influence an existing pose, never establish a new track.
-            partial = reason in ("Слишком маленький объект","Недостаточно опоры по сторонам") and mode!="shape" and ratio>=2 and filled>=.65 and length>=.013
+            partial = reason in ("Слишком маленький объект","Недостаточно опоры по сторонам") and not edge_proposal and ratio>=2 and filled>=.65 and length>=.013 and (mode!="shape" or bool(footprint))
             if reason and not partial:
-                continue
-            if any(np.linalg.norm(center-c["center"])<.006 for c in candidates):
                 continue
             a,b = center-axis*length/2,center+axis*length/2
             candidates.append({"a":a.tolist(),"b":b.tolist(),"center":center.tolist(),
                                "half_width":thickness/2,"elongation":ratio,
-                               "partial":partial,"confidence": quality if mode!="colour" else filled})
+                               "partial":partial,"confidence": size_match*(quality if edge is not None else filled)})
     candidates.sort(key=lambda c:(c["partial"],-c["confidence"]))
     masks = {"colour": cv2.bitwise_and(positive,roi), "excluded":cv2.bitwise_and(rejected,roi)}
-    return candidates[:16],debug,masks
+    distinct = []
+    for candidate in candidates:
+        if not any(np.linalg.norm(np.subtract(candidate["center"], old["center"]))<.006 for old in distinct):
+            distinct.append(candidate)
+    return distinct[:16],debug,masks
 
 
 class PlateTracker:
-    def __init__(self):
-        self.tracker = StableTracker(association_distance=.10)
+    def __init__(self, single=False):
+        self.single = single
+        self.primary = None
+        self.tracker = StableTracker(association_distance=.10, rigid=single)
         self.confirmations = {}
 
     def update(self, candidates, stamp, geometry, profile_id):
         output = []
+        if self.single:
+            track = self.tracker.tracks.get(self.primary)
+            if track and stamp-track["last_full"] <= PLATE_GRACE_SECONDS:
+                # Match within the existing track. A separate candidate cannot take over.
+                center = np.mean([track["a"], track["b"]], axis=0)
+                span = np.linalg.norm(np.subtract(track["a"], track["b"]))
+                gate = min(.10,max(.045,span*.48))
+                candidates = [p for p in candidates if np.linalg.norm(np.subtract(p["center"], center)) < gate]
+                candidates = sorted(candidates, key=lambda p: (
+                    p["partial"], np.linalg.norm(np.subtract(p["center"], center)) + .035*(1-p["confidence"])
+                ))[:1]
+            else:
+                self.tracker.tracks.clear()
+                self.primary = None
+                candidates = [p for p in candidates if not p["partial"]][:1]
         for obj in self.tracker.update(candidates,stamp):
             ident = obj["id"]
+            if self.single:
+                if self.primary is not None and ident != self.primary:
+                    continue
+                self.primary = ident
             track = self.tracker.tracks[ident]
             full_age = stamp-track.get("last_full",0.)
             previous = self.confirmations.get(ident,0)
@@ -211,7 +257,8 @@ class PlateTracker:
                 self.confirmations[ident]=0
             full = self.confirmations.get(ident,0)>=2
             state = ("candidate" if not full else "tracked" if obj["state"]=="tracked" and observed
-                     else "partially_occluded" if full_age<=.15 and track["seen"]==stamp else "lost")
+                     else "partially_occluded" if full_age<=PLATE_GRACE_SECONDS and observed
+                     else "held" if full_age<=PLATE_GRACE_SECONDS else "lost")
             points = np.asarray(obj["corners"])/geometry.scale
             axis = np.subtract(obj["b"],obj["a"])
             center = points.mean(axis=0).tolist()
@@ -223,6 +270,6 @@ class PlateTracker:
                                      if track.get("elongation",0.)>=1.2 else None),
                            "state":state,"confidence":track.get("confidence",0.),
                            "last_observed_at":track["seen"],"last_full_at":track.get("last_full"),
-                           "eligible": state in ("tracked","partially_occluded")})
+                           "eligible": state in ("tracked","partially_occluded","held")})
         self.confirmations = {k:v for k,v in self.confirmations.items() if k in self.tracker.tracks}
         return output

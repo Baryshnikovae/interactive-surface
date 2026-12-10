@@ -13,7 +13,7 @@ import numpy as np
 
 from .geometry import transform
 from .recognition_profiles import for_condition
-from .recognition_v2 import Geometry, PlateTracker, detect_plate, rectangle
+from .recognition_v2 import PLATE_GRACE_SECONDS, Geometry, PlateTracker, detect_plate, rectangle
 
 
 def jpeg(frame):
@@ -132,7 +132,7 @@ class Runtime:
             config={**for_condition(applied["config"]),"mode":applied["mode"]}
             key=(target,profile["id"],applied["revision"],tuple(map(str,signature)))
             if key!=active_key:
-                plate=PlateTracker()
+                plate=PlateTracker(single=bool(config.get("footprint")))
                 armed=False
                 previous_palm=None
                 last_hand_time=0.
@@ -209,7 +209,7 @@ class Runtime:
                                  and o["state"]!="candidate" for o in snapshot["objects"])
             valid=[{**o,"frame_id":snapshot["frame_id"],"config_revision":snapshot["config_revision"],
                     "captured_at":snapshot["captured_at"]} for o in snapshot["objects"]
-                   if o["eligible"] and now-o["last_observed_at"]<=.10 and (target!="menu" or o["state"]=="tracked")]
+                   if o["eligible"] and (o["state"] not in ("held","partially_occluded") or now-o["last_full_at"]<=PLATE_GRACE_SECONDS) and now-o["last_observed_at"]<=(PLATE_GRACE_SECONDS if kind=="plate" else .10) and (target!="menu" or o["state"]=="tracked")]
             if valid:
                 result.extend(valid)
                 if kind=="plate":  # Prefer the designated physical object.

@@ -258,12 +258,13 @@ def _align_endpoints(reference: dict, obs: dict):
 
 class StableTracker:
     """Low-cost nearest-endpoint association with occlusion grace and movement hysteresis."""
-    def __init__(self, hold_seconds=.36, retire_seconds=.9, association_distance=.19):
+    def __init__(self, hold_seconds=.36, retire_seconds=.9, association_distance=.19, *, rigid=False):
         self.tracks: dict[int, dict] = {}
         self.next_id = 1
         self.hold_seconds = hold_seconds
         self.retire_seconds = retire_seconds
         self.association_distance = association_distance
+        self.rigid = rigid
 
     def update(self, observations: list[dict], timestamp: float) -> list[dict]:
         unmatched = set(range(len(observations)))
@@ -324,7 +325,18 @@ class StableTracker:
                 if error > .0016:
                     moving = error > .007 or t.get("moving", False) and error > .003
                     alpha = 1-math.exp(-elapsed / (.026 if moving else .105))
-                    updated = old + alpha * (q-old)
+                    if self.rigid:
+                        center = old.mean(axis=0) + alpha*(q.mean(axis=0)-old.mean(axis=0))
+                        previous_edge, measured_edge = old[1]-old[0], q[1]-q[0]
+                        previous_angle = math.atan2(previous_edge[1],previous_edge[0])
+                        measured_angle = math.atan2(measured_edge[1],measured_edge[0])
+                        turn = (measured_angle-previous_angle+math.pi/2)%math.pi-math.pi/2
+                        angle = previous_angle + alpha*turn
+                        length = .85*np.linalg.norm(previous_edge) + .15*np.linalg.norm(measured_edge)
+                        axis = .5*length*np.array([math.cos(angle),math.sin(angle)])
+                        updated = np.array([center-axis,center+axis])
+                    else:
+                        updated = old + alpha * (q-old)
                     t["a"], t["b"] = updated.tolist()
                     t["moving"] = moving
                 else:
