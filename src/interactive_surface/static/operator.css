@@ -1,0 +1,21 @@
+:root{color-scheme:dark;--bg:#101317;--panel:#1a1f26;--ink:#eef2f6;--muted:#aab8c6;--line:#374553;--accent:#94d6ff}
+body{background:#101317;color:var(--ink);font-family:system-ui,sans-serif}
+.hero,.card,.sidebar .card{background:#1a1f26;border:1px solid #374553;box-shadow:none;border-radius:12px}
+h1,h2,h3{letter-spacing:-.025em}
+.hero{padding:18px 22px}
+.card{padding:18px}
+.eyebrow,.foot{color:#aab8c6;letter-spacing:.035em}
+.btn,.stage,.pill{min-height:42px;border-radius:8px;font-size:14px}
+.btn:not(.alt):not(.ghost):not(.secondary):not(.danger){background:#94d6ff;color:#102332}
+.btn.alt,.btn.secondary,.stage{background:#242d38;color:#eef2f6;border-color:#46576a}
+.stage.active{background:#26435a;color:#c5eaff;border-color:#77aecd}
+.btn:focus-visible,button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #94d6ff;outline-offset:3px}
+input,select{accent-color:#94d6ff}
+#pair-link{width:100%;margin-top:8px}
+@media(max-width:600px){.hero,.card{padding:14px}.actions{gap:8px}.stage{padding:8px}.nudge button{min-width:44px;min-height:44px}}
+#visitor-controls{margin-top:16px}
+#visitor-controls summary{cursor:pointer;font-size:17px;font-weight:650}
+#visitor-controls label{display:inline-flex;align-items:center;gap:8px;margin:6px 12px 10px 0}
+#visitor-controls input:not([type=checkbox]),#visitor-controls select{max-width:100%;min-height:42px}
+#visitor-cards .buttons{margin-bottom:8px}
+#visitor-status:empty{display:none}

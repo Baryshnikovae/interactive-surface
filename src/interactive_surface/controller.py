@@ -3,6 +3,9 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import threading
+import time
+
+from .visitor_menu import VisitorSelection, menu_settings
 
 from .cameras import CameraService, discover as discover_cameras, prefer_camera
 from .displays import ProjectorService, prefer_display
@@ -22,16 +25,25 @@ class Controller:
         self.projector = ProjectorService()
         self.store = store or Store()
         self.theme_store = Store(self.store.path.with_name("theme-settings.json"))
+        theme_data = self.theme_store.read()
+        self.variants = theme_data.get("variants", {})
+        if not isinstance(self.variants, dict):
+            self.variants = {}
+        self.variants = {key: value for key, value in self.variants.items() if isinstance(value, dict)}
         self.camera_quad = [p[:] for p in DEFAULT_CAMERA_QUAD]
         self.projector_quad = [p[:] for p in DEFAULT_PROJECTOR_QUAD]
         self.verified = False
+        self.colour_pending = False
+        self.selected_resolution = None
         self.saved = self.store.read()
         self.warning = ""
         self.recognition = RecognitionService(self.camera, self._recognition_geometry)
         if self.saved.get("recognition"):
             self.recognition.restore(self.saved["recognition"])
         try:
-            game_settings = GameSettings.parse({**self.saved.get("game", {}), **self.theme_store.read()})
+            previous_game = self.saved.get("game", {})
+            theme = theme_data.get("theme", previous_game.get("theme", "classic"))
+            game_settings = GameSettings.parse({**previous_game, **self.variants.get(theme, {}), "theme": theme})
         except ValueError:
             game_settings = GameSettings()
         # Earlier Createch builds forced 23 px in the browser. Migrate that
@@ -41,6 +53,75 @@ class Controller:
             game_settings.ball_radius = 19
         self.game = GameEngine(lambda: self.recognition.state()["objects"], self.projector.publish_game,
                                config=game_settings.__dict__)
+
+        self.menu_store = Store(self.store.path.with_name("visitor-menu.json"))
+        try:
+            self.menu = menu_settings(self.menu_store.read(), self.game.available_games)
+        except (ValueError, TypeError):
+            self.menu = menu_settings({}, self.game.available_games)
+        self.selection = VisitorSelection()
+        self.visitor_round = False
+        self.operator_game_settings = None
+        self.visitor_won_at = None
+        self.menu_stop = threading.Event()
+        self.menu_thread = threading.Thread(target=self._menu_loop, daemon=True)
+        self.menu_thread.start()
+
+    def configure_menu(self, data):
+        with self.lock:
+            self.menu = menu_settings(data, self.game.available_games)
+            self.menu_store.write(self.menu)
+            if not self.menu["enabled"] and self.projector.mode == "menu":
+                self.projector.set_mode("ready")
+            self.selection = VisitorSelection()
+            return self.menu
+
+    def _leave_visitor_round(self):
+        if self.operator_game_settings is not None:
+            self.game.configure(self.operator_game_settings)
+            self.operator_game_settings = None
+        self.visitor_round = False
+        self.visitor_won_at = None
+
+    def show_menu(self):
+        with self.lock:
+            if not self.menu["enabled"]:
+                raise ValueError("Включите меню посетителя в настройках")
+            if not self.verified or not self.projector.status()["active"] or not self.camera.status()["ready"] or self.recognition.settings is None or self.colour_pending:
+                raise ValueError("Подключите устройства и завершите настройку пластинки")
+            self.game.stop()
+            self.selection = VisitorSelection()
+            self._leave_visitor_round()
+            self.projector.set_mode("menu")
+            return self.menu
+
+    def _menu_loop(self):
+        while not self.menu_stop.wait(.05):
+            with self.lock:
+                if self.projector.mode == "menu":
+                    if not self.verified or not self.projector.status()["active"] or not self.camera.status()["ready"]:
+                        self.selection = VisitorSelection()
+                        continue
+                    state = self.recognition.state()
+                    age = state["camera_latency_ms"]
+                    objects = state["objects"] if age is not None and age < 200 else []
+                    selected = self.selection.update(self.menu["cards"], objects, self.menu["seconds"])
+                    self.projector.publish_menu(self.selection.frame)
+                    if selected:
+                        self.operator_game_settings = self.game.state()["settings"]
+                        theme = selected["theme"]
+                        defaults = GameSettings.parse({"theme": theme}).__dict__
+                        self.game.configure({**defaults, **self.variants.get(theme, {}), "cycle_mode": "manual"})
+                        self.game.start(selected["game"])
+                        self.visitor_round = True
+                        self.projector.set_mode("game")
+                elif self.visitor_round and self.game.state()["phase"] == "won":
+                    now = time.monotonic()
+                    self.visitor_won_at = self.visitor_won_at or now
+                    if now-self.visitor_won_at >= 2.7:
+                        self._leave_visitor_round()
+                        if self.menu["enabled"] and self.projector.status()["active"] and self.camera.status()["ready"] and self.verified:
+                            self.show_menu()
 
     def _recognition_geometry(self):
         from .geometry import homography, WALL
@@ -55,23 +136,30 @@ class Controller:
     def select_camera(self, identity: str, width: int, height: int) -> dict:
         with self.lock:
             old = self.camera.status()
+            requested = (width, height)
+            if old["selected"] == identity and old["ready"] and requested == self.selected_resolution:
+                return old
             result = self.camera.select(identity, width, height)
-            if old["selected"] != identity or old["resolution"] != result["resolution"]:
+            if old["selected"] != identity or self.selected_resolution != requested:
                 self.game.stop()
                 self.verified = False
-                self.recognition.invalidate()
+                self.recognition.restore({})
+                self.colour_pending = False
+            self.selected_resolution = requested
             self._restore_if_compatible()
             return result
 
-    def open_projector(self, screen):
+    def open_projector(self, screen, windowed=False, expected=None):
         with self.lock:
-            previous = self.projector.screen_id
-            data = self.projector.open(screen)
-            if previous != screen:
+            previous = self.projector.status()
+            data = self.projector.open(screen, windowed, expected)
+            if any(previous[key] != data[key] for key in ("screen", "display", "windowed", "active")):
                 self.game.stop()
                 self.verified = False
-            self._restore_if_compatible()
-            return data
+            restored = self._restore_if_compatible()
+            if not restored and not self.verified:
+                self.projector.set_mode("calibrate")
+            return self.projector.status()
 
     def _restore_if_compatible(self) -> bool:
         """Restore only profiles from exactly the same camera, resolution and screen."""
@@ -81,12 +169,12 @@ class Controller:
         cam, pro = self.camera.status(), self.projector.status()
         if not cam["ready"] or not pro["active"]:
             return False
-        if data.get("camera_id") != cam["selected"] or data.get("camera_resolution") != cam["resolution"] or data.get("screen_id") != pro["screen"]:
+        if data.get("camera_id") != cam["selected"] or data.get("camera_resolution") != cam["resolution"] or (not data.get("display") and data.get("screen_id") != pro["screen"]):
             return False
         try:
             calibration = Calibration(data["camera_quad"], data["projector_quad"],
                                       tuple(cam["resolution"]), tuple(self.calculate().projector_resolution))
-            if data.get("projector_resolution") != list(calibration.projector_resolution):
+            if not self._matching_output(data, pro) or data.get("projector_resolution") != list(calibration.projector_resolution):
                 return False
             self.camera_quad = quad(data["camera_quad"]).tolist()
             self.projector_quad = quad(data["projector_quad"]).tolist()
@@ -95,9 +183,22 @@ class Controller:
         self.projector.set_quad(self.projector_quad)
         self.projector.set_background(data.get("recognition", {}).get("background", "black"))
         self.recognition.restore(data.get("recognition", {}))
+        self.colour_pending = False
         self.projector.set_mode("ready")
         self.verified = True
         return True
+
+    @staticmethod
+    def _matching_output(saved, current):
+        previous = saved.get("display")
+        if previous is None and not saved.get("windowed"):
+            return not current["windowed"]
+        current_display = current["display"]
+        if previous is None or current_display is None:
+            return previous == current_display and saved.get("windowed", False) == current["windowed"]
+        keys = ("name", "serial", "model", "resolution", "dpr")
+        return (all(previous.get(key) == current_display.get(key) for key in keys)
+                and saved.get("windowed", False) == current["windowed"])
 
     def _save_recognition(self) -> None:
         data = self.store.read()
@@ -113,6 +214,9 @@ class Controller:
     def update_points(self, which: str, points: list) -> dict:
         validated = quad(points).tolist()
         with self.lock:
+            if (which == "camera" and validated == self.camera_quad
+                    or which == "projector" and validated == self.projector_quad):
+                return self.state()
             if which == "camera":
                 self.camera_quad = validated
             elif which == "projector":
@@ -122,7 +226,6 @@ class Controller:
                 raise ValueError("Неизвестная система координат")
             self.game.stop()
             self.verified = False
-            self.recognition.invalidate()
             return self.state()
 
     def calculate(self) -> Calibration:
@@ -135,8 +238,7 @@ class Controller:
         if pro["virtual"]:
             res=(1920,1080)
         else:
-            screens=self.projector.screens()
-            selected=next((d for d in screens if d["id"]==pro["screen"]),None)
+            selected=pro["display"]
             if not selected:
                 raise ValueError("Выбранный дисплей больше не подключён")
             res=tuple(selected["resolution"])
@@ -153,7 +255,7 @@ class Controller:
     def complete(self) -> dict:
         with self.lock:
             calibration=self.calculate()
-            if self.projector.mode != "verify":
+            if self.projector.mode not in ("verify", "calibrate"):
                 raise ValueError("Перед завершением проверьте проекцию тестовой сеткой")
             camera=self.camera.status()
             projector=self.projector.status()
@@ -162,15 +264,18 @@ class Controller:
                 "camera_id":camera["selected"],
                 "camera_resolution":list(calibration.camera_resolution),
                 "screen_id":projector["screen"],
+                "display":projector["display"],
+                "windowed":projector["windowed"],
                 "projector_resolution":list(calibration.projector_resolution),
                 "camera_quad":self.camera_quad,
                 "projector_quad":self.projector_quad,
                 "matrices":calibration.info(),
                 "simulation": camera["simulation"] or projector["virtual"],
             }
-            if self.saved.get("recognition") and self.saved.get("camera_id")==camera["selected"] and self.saved.get("camera_resolution")==camera["resolution"] and self.saved.get("camera_quad")==self.camera_quad and self.saved.get("projector_quad")==self.projector_quad:
+            if self.saved.get("recognition") and self.saved.get("camera_id")==camera["selected"] and self.saved.get("camera_resolution")==camera["resolution"]:
                 payload["recognition"] = self.saved["recognition"]
-                self.recognition.restore(payload["recognition"])
+                if not self.colour_pending:
+                    self.recognition.restore(payload["recognition"])
             payload["game"] = self.game.state()["settings"]
             self.store.write(payload)
             self.saved=self.store.read()
@@ -187,17 +292,19 @@ class Controller:
             projector=self.projector.status()
             if data.get("camera_id")!=camera["selected"] or data.get("camera_resolution")!=camera["resolution"]:
                 raise ValueError("Камера или её разрешение изменились; настройте точки заново")
-            if data.get("screen_id")!=projector["screen"]:
+            if not data.get("display") and data.get("screen_id")!=projector["screen"]:
                 raise ValueError("Проекционный экран изменился; настройте точки заново")
+            cal=self.calculate()
+            if not self._matching_output(data, projector) or list(cal.projector_resolution)!=data.get("projector_resolution"):
+                raise ValueError("Разрешение проектора изменилось; нужна повторная калибровка")
             self.camera_quad=quad(data["camera_quad"]).tolist()
             self.projector_quad=quad(data["projector_quad"]).tolist()
-            cal=self.calculate()
-            if list(cal.projector_resolution)!=data.get("projector_resolution"):
-                raise ValueError("Разрешение проектора изменилось; нужна повторная калибровка")
             self.projector.set_quad(self.projector_quad)
             self.projector.set_mode("ready")
             self.game.stop()
             self.recognition.restore(data.get("recognition", {}))
+            self.projector.set_background(self.recognition.background)
+            self.colour_pending = False
             self.verified=True
             return self.state()
 
@@ -209,6 +316,7 @@ class Controller:
             self.projector.set_mode("calibrate")
             self.verified=False
             self.recognition.restore({})
+            self.colour_pending = False
             self.game.stop()
             self.store.clear()
             self.saved={}
@@ -222,7 +330,6 @@ class Controller:
             self.recognition.change_background(background)
             self.projector.set_background(background)
             self.projector.set_mode("background")
-            self._save_recognition()
             return self.recognition.state()
 
     def freeze_recognition(self):
@@ -231,12 +338,14 @@ class Controller:
                 raise ValueError("Сначала завершите калибровку")
             return self.recognition.freeze()
 
-    def teach_recognition(self, points=None, regions=None, negative_regions=None):
+    def teach_recognition(self, points=None, regions=None, negative_regions=None, preview=False):
         with self.lock:
             if not self.verified:
                 raise ValueError("Сначала завершите калибровку")
             result = self.recognition.learn(points, regions=regions, negative_regions=negative_regions)
-            self._save_recognition()
+            self.colour_pending = preview
+            if not preview:
+                self._save_recognition()
             return result
 
     def finish_recognition(self):
@@ -244,15 +353,17 @@ class Controller:
             if not self.verified or self.recognition.settings is None:
                 raise ValueError("Сначала завершите калибровку и обучение цвета")
             self._save_recognition()
+            self.colour_pending = False
             self.projector.set_mode("ready")
             return self.state()
 
     def start_game(self, game: str = "hole") -> dict:
         with self.lock:
-            if not self.verified or not self.projector.status()["active"]:
+            self._leave_visitor_round()
+            if not self.verified or not self.projector.status()["active"] or not self.camera.status()["ready"]:
                 raise ValueError("Сначала завершите пространственную калибровку и включите проектор")
-            if self.recognition.settings is None:
-                raise ValueError("Сначала настройте распознавание цветных элементов")
+            if self.recognition.settings is None or self.colour_pending:
+                raise ValueError("Сначала сохраните настройку пластинки")
             result = self.game.start(game)
             self.projector.set_mode("game")
             return result
@@ -260,6 +371,7 @@ class Controller:
     def preview_game(self) -> dict:
         # Visual preview is intentionally possible before camera calibration.
         with self.lock:
+            self._leave_visitor_round()
             result = self.game.preview()
             self.projector.set_mode("game")
             return result
@@ -267,21 +379,33 @@ class Controller:
     def start_demo(self) -> dict:
         # Demo uses synthetic spawning and needs no camera or recognition.
         with self.lock:
+            self._leave_visitor_round()
             result = self.game.start_demo()
             self.projector.set_mode("game")
             return result
 
     def stop_game(self) -> dict:
         with self.lock:
+            self._leave_visitor_round()
             state = self.game.stop()
             self.projector.set_mode("ready")
             return state
 
     def configure_game(self, updates: dict) -> dict:
         with self.lock:
+            if self.visitor_round:
+                self.game.stop()
+                self._leave_visitor_round()
+                self.projector.set_mode("ready")
+            current = self.game.state()["settings"]
+            theme = updates.get("theme", current["theme"])
+            if theme != current["theme"]:
+                self.variants[current["theme"]] = current
+                variant = self.variants.get(theme, GameSettings.parse({"theme": theme}).__dict__)
+                updates = {**variant, **updates}
             state = self.game.configure(updates)
-            if "theme" in updates:
-                self.theme_store.write({"theme": state["settings"]["theme"]})
+            self.variants[theme] = state["settings"]
+            self.theme_store.write({"theme": theme, "variants": self.variants})
             data = self.store.read()
             if data:
                 data["game"] = state["settings"]
@@ -298,12 +422,16 @@ class Controller:
             "verified":self.verified,
             "has_saved_profile":bool(self.saved),
             "saved_at":self.saved.get("timestamp"),
+            "saved_devices": {key: self.saved[key] for key in ("camera_id", "camera_resolution", "screen_id", "display", "windowed") if key in self.saved},
+            "colour_pending":self.colour_pending,
             "saved_simulation":self.saved.get("simulation",False),
             "recognition": self.recognition.state(),
             "game": self.game.state(),
         }
 
     def close(self):
+        self.menu_stop.set()
+        self.menu_thread.join(timeout=2)
         self.game.close()
         self.recognition.close()
         self.camera.close()

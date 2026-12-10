@@ -15,7 +15,7 @@ import queue
 from PySide6.QtCore import Qt, QTimer, QPointF
 from PySide6.QtGui import QPainter, QPen, QColor, QFont, QBrush, QLinearGradient
 from PySide6.QtWidgets import QApplication, QWidget
-from .game_render import paint_game
+from .game_render import paint_game, paint_menu
 
 
 def screens(app: QApplication) -> list[dict]:
@@ -27,6 +27,7 @@ def screens(app: QApplication) -> list[dict]:
             "id": idx, "name": screen.name() or f"Экран {idx + 1}",
             "resolution": [g.width(), g.height()], "position": [g.x(), g.y()],
             "primary": screen == primary, "dpr": screen.devicePixelRatio(),
+            "serial": screen.serialNumber(), "model": screen.model(),
         })
     return results
 
@@ -39,22 +40,41 @@ class ProjectionWindow(QWidget):
         self.quad = [[.12,.13],[.88,.13],[.88,.87],[.12,.87]]
         self.identity = 1
         self.game_frame = {}
+        self.active_point = None
+        self.menu = {}
         self.setWindowTitle("Interactive Surface — Проекция")
         self.setCursor(Qt.CursorShape.BlankCursor)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
 
-    def show_screen(self, screen):
+    def show_screen(self, screen, windowed=False):
         self.winId()
         self.windowHandle().setScreen(screen)
-        self.setGeometry(screen.geometry())
-        self.showFullScreen()
+        geometry = screen.geometry()
+        if windowed:
+            geometry.adjust(geometry.width()//10, geometry.height()//10,
+                            -geometry.width()//10, -geometry.height()//10)
+            self.setGeometry(geometry)
+            self.show()
+        else:
+            self.setGeometry(geometry)
+            self.showFullScreen()
         self.raise_()
         self.update()
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key.Key_Escape:
+            self.close()
+        else:
+            super().keyPressEvent(event)
 
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         w, h = self.width(), self.height()
+        if self.mode == "menu":
+            paint_menu(painter, self.menu, self.quad, w, h, self.background)
+            return
         if self.mode == "game":
             paint_game(painter, self.game_frame, self.quad, w, h, self.background)
             painter.end()
@@ -69,7 +89,7 @@ class ProjectionWindow(QWidget):
             painter.fillRect(self.rect(), QBrush(background))
             painter.setPen(QColor("#8ce6c7"))
             painter.setFont(QFont("Sans Serif", max(25, round(min(w, h) * .075)), QFont.Weight.Bold))
-            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "ИГРА ГОТОВА")
+            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "ПОВЕРХНОСТЬ НАСТРОЕНА")
             return
         painter.fillRect(self.rect(), QColor("#f5f5f2"))
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
@@ -82,7 +102,7 @@ class ProjectionWindow(QWidget):
         painter.setPen(QPen(QColor("#40546a"), max(2, min(w,h)*.0025)))
         for i in range(4):
             painter.drawLine(p[i],p[(i+1)%4])
-        if self.mode == "verify":
+        if self.mode in ("verify", "calibrate"):
             from .geometry import homography, WALL, transform
             import numpy as np
             matrix = homography(WALL, np.array(self.quad))
@@ -100,8 +120,11 @@ class ProjectionWindow(QWidget):
             painter.drawLine(center+QPointF(0,-25),center+QPointF(0,25))
         for i,point in enumerate(p):
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor("#e04252"))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor("#006bd6" if i == self.active_point else "#e04252"), 3))
             painter.drawEllipse(point, 14, 14)
+            painter.drawLine(point+QPointF(-5,0), point+QPointF(5,0))
+            painter.drawLine(point+QPointF(0,-5), point+QPointF(0,5))
             painter.setPen(QPen(QColor("#172b4f"), 2))
             painter.setFont(QFont("Sans Serif", max(15, round(min(w,h)*.024)), QFont.Weight.Bold))
             painter.drawText(point+QPointF(17,-18), str(i+1))
@@ -129,6 +152,8 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--screen", type=int, default=0)
+    parser.add_argument("--windowed", action="store_true")
+    parser.add_argument("--expected")
     args=parser.parse_args()
     app=QApplication(sys.argv[:1])
     if args.list:
@@ -141,10 +166,17 @@ def main():
     if args.screen < 0 or args.screen >= len(allscreens):
         print(json.dumps({"error":"Экран не найден"}), flush=True)
         return
+    display = screens(app)[args.screen]
+    if args.expected and display != json.loads(args.expected):
+        print(json.dumps({"error": "Конфигурация экранов изменилась. Обновите список и повторите выбор."}), flush=True)
+        return
     win=ProjectionWindow()
     win.identity=args.screen+1
-    win.show_screen(allscreens[args.screen])
-    print(json.dumps({"ready":True,"screen":args.screen}), flush=True)
+    selected = allscreens[args.screen]
+    win.show_screen(selected, args.windowed)
+    selected.geometryChanged.connect(lambda _: app.quit())
+    app.screenRemoved.connect(lambda removed: app.quit() if removed == selected else None)
+    print(json.dumps({"ready":True,"screen":args.screen, "display": display}, ensure_ascii=False), flush=True)
     commands=queue.Queue(maxsize=256)
     threading.Thread(target=_read_stdin, args=(commands,), daemon=True).start()
 
@@ -157,13 +189,17 @@ def main():
                 return
             if typ=="game_frame":
                 win.game_frame=cmd.get("frame") or {}
+            if typ=="highlight":
+                win.active_point=cmd.get("point")
+            if typ=="menu_frame":
+                win.menu=cmd.get("frame") or {}
             if typ=="screen":
                 idx=cmd.get("id")
                 scr=app.screens()
                 if isinstance(idx,int) and 0<=idx<len(scr):
                     win.identity=idx+1
                     win.show_screen(scr[idx])
-            if typ=="mode" and cmd.get("mode") in ("calibrate","verify","ready","identify","background","game"):
+            if typ=="mode" and cmd.get("mode") in ("calibrate","verify","ready","identify","background","game","menu"):
                 win.mode=cmd["mode"]
             if typ=="background" and cmd.get("background") in ("black", "white"):
                 win.background=cmd["background"]

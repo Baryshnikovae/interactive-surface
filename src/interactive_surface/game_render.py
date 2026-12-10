@@ -141,3 +141,32 @@ def paint_game(p: QPainter, snapshot: dict, quad: list, display_w: int, display_
         caption = "Следующий раунд скоро начнётся" if settings.get('cycle_mode') != 'manual' else "Новый раунд запускается с пульта"
         p.drawText(QRectF(390,515,820,75), Qt.AlignmentFlag.AlignCenter,caption)
     p.restore()
+
+
+def paint_menu(p, snapshot, quad, width, height, background):
+    dark = background != "white"
+    p.fillRect(QRectF(0, 0, width, height), QColor("#000000" if dark else "#ffffff"))
+    h = cv2.getPerspectiveTransform(
+        np.float32([[0, 0], [1600, 0], [1600, 1000], [0, 1000]]),
+        np.float32([[x*width, y*height] for x, y in quad]),
+    )
+    p.save()
+    p.setTransform(QTransform(*map(float, h.T.flat)))
+    p.setPen(QColor("#eef4ff" if dark else "#102843"))
+    p.setFont(QFont("Sans Serif", 40))
+    p.drawText(QRectF(100, 145, 1400, 110), Qt.AlignmentFlag.AlignCenter,
+               "Удерживайте пластинку на карточке")
+    for i, card in enumerate(snapshot.get("cards", [])):
+        x, y, w, ht = [v*s for v, s in zip(card["box"], (1600, 1000, 1600, 1000))]
+        rect = QRectF(x, y, w, ht)
+        active = i == snapshot.get("selected")
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor("#253a56" if dark else "#e2edf8"))
+        p.drawRoundedRect(rect, 24, 24)
+        if active:
+            p.fillRect(QRectF(x, y+ht-12, w*snapshot["progress"], 12), QColor("#009cdf"))
+        p.setPen(QColor("#eef4ff" if dark else "#102843"))
+        p.setFont(QFont("Sans Serif", min(36, max(17, int(w/9)))))
+        p.drawText(rect.adjusted(8, 8, -8, -16),
+                   Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, card["label"])
+    p.restore()

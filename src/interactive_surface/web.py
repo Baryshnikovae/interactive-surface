@@ -39,6 +39,8 @@ class CameraChoice(BaseModel):
 
 class DisplayChoice(BaseModel):
     id: int | str
+    windowed: bool = False
+    expected: dict | None = None
 
 
 class PointUpdate(BaseModel):
@@ -47,6 +49,7 @@ class PointUpdate(BaseModel):
 
 class ModeChoice(BaseModel):
     mode: str
+    point: int | None = Field(default=None, ge=0, le=3)
 
 
 class BackgroundChoice(BaseModel):
@@ -57,6 +60,7 @@ class SampleChoice(BaseModel):
     points: list[list[float]] | None = None
     regions: list[list[list[float]]] | None = None
     negative_regions: list[list[list[float]]] | None = None
+    preview: bool = False
 
 
 def _loopback(request: Request) -> bool:
@@ -147,7 +151,7 @@ def create_app(lan_url: str | None = None, controller: Controller | None = None,
         provided=request.headers.get("x-control-token") or request.query_params.get("token")
         success=bool(provided and secrets.compare_digest(provided,key))
         if _loopback(request):
-            return {"authorized":True,"token":key,"local":True,"lan_url":lan_url}
+            return {"authorized":True,"token":key,"local":True,"lan_url":lan_url,"operator_url":operator_url}
         return {"authorized":success,"local":False,"lan_url":lan_url}
 
     @app.get("/qr.png", include_in_schema=False)
@@ -176,6 +180,18 @@ def create_app(lan_url: str | None = None, controller: Controller | None = None,
         except ValueError as exc:
             raise HTTPException(400,str(exc)) from exc
 
+    @app.get("/api/camera/frame")
+    def camera_frame(request: Request):
+        authorized(request)
+        data = c.camera.jpeg()
+        if not data:
+            raise HTTPException(503, "Камера ещё не передала изображение")
+        return Response(data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    @app.get("/operator.css", include_in_schema=False)
+    def operator_styles():
+        return FileResponse(PAGE.parent / "operator.css", media_type="text/css")
+
     @app.get("/api/camera/stream")
     def camera_stream(request:Request):
         authorized(request)
@@ -190,7 +206,7 @@ def create_app(lan_url: str | None = None, controller: Controller | None = None,
     @app.post("/api/display/open",dependencies=[Depends(authorized)])
     def display_open(body:DisplayChoice):
         try:
-            return c.open_projector(body.id)
+            return c.open_projector(body.id, body.windowed, body.expected)
         except ValueError as exc:
             raise HTTPException(400,str(exc)) from exc
 
@@ -203,6 +219,7 @@ def create_app(lan_url: str | None = None, controller: Controller | None = None,
     def display_mode(body:ModeChoice):
         try:
             c.projector.set_mode(body.mode)
+            c.projector.highlight(body.point)
         except ValueError as exc:
             raise HTTPException(400,str(exc)) from exc
         return c.state()
@@ -269,7 +286,7 @@ def create_app(lan_url: str | None = None, controller: Controller | None = None,
     @app.post("/api/recognition/learn",dependencies=[Depends(authorized)])
     def recognition_learn(body:SampleChoice):
         try:
-            return c.teach_recognition(body.points, body.regions, body.negative_regions)
+            return c.teach_recognition(body.points, body.regions, body.negative_regions, body.preview)
         except ValueError as exc:
             raise HTTPException(400,str(exc)) from exc
 
@@ -279,6 +296,24 @@ def create_app(lan_url: str | None = None, controller: Controller | None = None,
             return c.finish_recognition()
         except ValueError as exc:
             raise HTTPException(400,str(exc)) from exc
+
+    @app.get("/api/visitor-menu", dependencies=[Depends(authorized)])
+    def get_visitor_menu():
+        return c.menu
+
+    @app.post("/api/visitor-menu", dependencies=[Depends(authorized)])
+    def configure_visitor_menu(data: dict):
+        try:
+            return c.configure_menu(data)
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.post("/api/visitor-menu/show", dependencies=[Depends(authorized)])
+    def show_visitor_menu():
+        try:
+            return c.show_menu()
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
 
     @app.get("/api/games",dependencies=[Depends(authorized)])
     def games_catalog():
@@ -316,13 +351,15 @@ def create_app(lan_url: str | None = None, controller: Controller | None = None,
 
     @app.get("/api/projector/visual",dependencies=[Depends(authorized)])
     def visual():
-        from .geometry import WALL, homography, transform
+        from .geometry import WALL, homography, quad, transform
         p=c.projector.status()
-        output={"mode":p["mode"],"quad":p["quad"],"active":p["active"],"screen":p["screen"],"background":p["background"]}
+        output={"mode":p["mode"],"quad":p["quad"],"active":p["active"],"screen":p["screen"],"background":p["background"],"active_point":p["active_point"]}
+        if p["mode"] == "menu":
+            output["menu"] = c.selection.frame
         if p["mode"] == "game":
             output["game"] = c.game.state()
-        if p["mode"] == "verify":
-            h=homography(WALL, p["quad"])
+        if p["mode"] in ("verify", "calibrate"):
+            h=homography(WALL, quad(p["quad"]))
             grid=[]
             for i in range(1, 9):
                 t=i/9

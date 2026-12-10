@@ -27,6 +27,11 @@ def main():
         ip, candidates=choose_lan_ip(args.lan_ip)
     except ValueError as exc:
         parser.error(str(exc))
+    except OSError as exc:
+        if args.lan_ip:
+            parser.error(f"Не удалось проверить сетевой адрес: {exc}")
+        print("Список сетевых интерфейсов недоступен. Пульт можно открыть на ноутбуке.", flush=True)
+        ip, candidates = None, []
     lan_url=f"http://{ip}:{args.port}" if ip else None
     app=create_app(lan_url)
     print("\nInteractive Surface / настройка оборудования",flush=True)
@@ -46,7 +51,7 @@ def main():
     print("\nCtrl+C — остановить сервер.\n",flush=True)
     if not args.no_browser:
         threading.Timer(1.25,lambda:webbrowser.open(f"http://127.0.0.1:{args.port}")).start()
-    uvicorn.run(app,host="0.0.0.0",port=args.port,log_level="warning")
+    uvicorn.run(app,host="0.0.0.0" if lan_url else "127.0.0.1",port=args.port,log_level="warning")
 
 
 if __name__=="__main__":

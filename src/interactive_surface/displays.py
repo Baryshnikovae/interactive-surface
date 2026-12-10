@@ -37,11 +37,13 @@ class ProjectorService:
         self.virtual = False
         self.background = "black"
         self.error = ""
+        self.display = None
+        self.active_point = None
 
     def screens(self):
         return discover()
 
-    def open(self, screen_id: int | str):
+    def open(self, screen_id: int | str, windowed=False, expected=None):
         with self.lock:
             if screen_id == "virtual":
                 self.close()
@@ -52,14 +54,20 @@ class ProjectorService:
             screens = self.screens()
             if not isinstance(screen_id, int) or screen_id not in [x["id"] for x in screens]:
                 raise ValueError("Указанный дисплей недоступен")
-            if self.proc and self.proc.poll() is None:
-                self._send({"action":"screen","id":screen_id})
-                self.screen_id=screen_id
+            target = next(screen for screen in screens if screen["id"] == screen_id)
+            if expected is not None and target != expected:
+                raise ValueError("Список экранов изменился. Обновите список и выберите экран снова")
+            if self.proc and self.proc.poll() is None and target == self.display and windowed == self.windowed:
                 return self.status()
+            self.close()
+            args = [sys.executable, "-u", "-m", "interactive_surface.projector_host",
+                    "--screen", str(screen_id), "--expected", json.dumps(target)]
+            if windowed:
+                args.append("--windowed")
             try:
                 proc = subprocess.Popen(
-                    [sys.executable, "-u", "-m", "interactive_surface.projector_host", "--screen", str(screen_id)],
-                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    args,
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                     text=True, bufsize=1,
                 )
                 responses = queue.Queue()
@@ -75,6 +83,8 @@ class ProjectorService:
             except OSError as exc:
                 raise ValueError(f"Не удалось запустить проектор: {exc}") from exc
             self.proc = proc
+            self.display = response["display"]
+            self.windowed = windowed
             self.screen_id = screen_id
             self.virtual = False
             self.error = ""
@@ -92,7 +102,7 @@ class ProjectorService:
                 self.error = "Проекционное окно отключилось"
 
     def set_mode(self, mode: str):
-        if mode not in ("identify","calibrate","verify","ready","background","game"):
+        if mode not in ("identify","calibrate","verify","ready","background","game","menu"):
             raise ValueError("Неизвестный режим проекции")
         with self.lock:
             self.mode=mode
@@ -110,6 +120,16 @@ class ProjectorService:
             self.quad=quad
             self._send({"action":"quad","points":quad})
 
+    def highlight(self, point):
+        with self.lock:
+            self.active_point = point
+            self._send({"action": "highlight", "point": point})
+
+    def publish_menu(self, frame):
+        with self.lock:
+            if self.mode == "menu":
+                self._send({"action": "menu_frame", "frame": frame})
+
     def publish_game(self, frame: dict):
         # Server owns physics; only lean immutable snapshots travel to the Qt display.
         with self.lock:
@@ -125,10 +145,11 @@ class ProjectorService:
                 except subprocess.TimeoutExpired:
                     self.proc.terminate()
             self.proc=None
+            self.display=None
             self.virtual=False
             self.screen_id=None
 
     def status(self):
         with self.lock:
             active=self.virtual or (self.proc is not None and self.proc.poll() is None)
-            return {"active":active, "screen":self.screen_id if active else None, "virtual":self.virtual, "mode":self.mode, "quad":self.quad, "background":self.background, "error":self.error}
+            return {"active":active, "screen":self.screen_id if active else None, "virtual":self.virtual, "mode":self.mode, "quad":self.quad, "background":self.background, "error":self.error, "display":self.display, "windowed":getattr(self, "windowed", False) if active and not self.virtual else False, "active_point":self.active_point}

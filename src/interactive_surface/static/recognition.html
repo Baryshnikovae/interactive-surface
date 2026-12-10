@@ -11,42 +11,116 @@
 .selection-list{display:flex;gap:7px;flex-wrap:wrap;margin-top:12px}
 .selection-list button{border:1px solid #446b82;border-radius:7px;background:#234053;color:#d6ebf5;padding:7px 10px}
 .selection-list button.selected{border-color:#9fffcd;background:#20473e}
-</style></head><body><main class="layout"><header class="top"><div class="brand">◈ Interactive <span>Surface</span></div><a class="pill" href="/">← Калибровка</a></header><h1>Распознавание элементов</h1><p>Обучим систему определять цветные пластиковые элементы на стене. Настройка работает с мышью и на сенсорном экране.</p>
+#image-layer{transform-origin:0 0}
+#freeze-box{touch-action:none;cursor:crosshair}
+</style><link rel="stylesheet" href="/operator.css"></head><body><main class="layout"><header class="top"><div class="brand">◈ Interactive <span>Surface</span></div><a class="pill" href="/">← Калибровка</a></header><h1>Распознавание элементов</h1><p>Обучим систему определять цветные пластиковые элементы на стене. Настройка работает с мышью и на сенсорном экране.</p>
 <nav class="steps"><div class="step active" data-step="0">01 · Фон</div><div class="step" data-step="1">02 · Снимок</div><div class="step" data-step="2">03 · Выбор</div><div class="step" data-step="3">04 · Проверка</div></nav>
 <div id="error" class="alert hidden" role="alert"></div><div id="locked" class="card hidden">Нет доступа оператора. Откройте страницу с ноутбука или через QR-код.</div>
-<div id="panel-0" class="card"><div class="eyebrow">Шаг 1 из 4</div><h2>Выберите фон проекции</h2><p>Настройка цвета будет выполнена при реальном освещении от проектора. При смене фона цвет понадобится проверить заново.</p><div class="choice"><button class="black selected" data-bg="black">● Чёрный фон</button><button class="white" data-bg="white">○ Белый фон</button></div><div class="actions"><button class="btn" id="set-bg">Применить и продолжить →</button></div></div>
+<div id="panel-0" class="card"><div class="eyebrow">Шаг 1 из 4</div><h2>Выберите фон проекции</h2><p>Настройка цвета будет выполнена при реальном освещении от проектора. При смене фона цвет понадобится проверить заново.</p><div class="choice"><button class="black selected" data-bg="black">● Чёрный фон</button><button class="white" data-bg="white">○ Белый фон</button></div><div class="actions"><button class="btn" id="set-bg" disabled>Применить и продолжить →</button></div></div>
 <div id="panel-1" class="card hidden"><div class="eyebrow">Шаг 2 из 4</div><h2>Подготовьте элементы</h2><p>Разместите цветные пластиковые полоски в разных частях стены. Затем сделайте снимок — изображение зафиксируется для выбора цвета.</p><div class="preview" id="live-box"><img id="live" alt="Живое изображение камеры"></div><div class="actions"><button class="btn alt" data-go="0">← Назад</button><button class="btn" id="capture">Сделать снимок</button></div></div>
-<div id="panel-2" class="card hidden"><div class="eyebrow">Шаг 3 из 4</div><h2>Выделите пластиковый предмет четырьмя точками</h2><p>Нажмите четыре угла предмета по кругу. Зелёная рамка — стикер, красная — цвет, который следует исключить (например, кожа). Готовые точки можно перетаскивать мышью или пальцем.</p>
+<div id="panel-2" class="card hidden"><div class="eyebrow">Шаг 3 из 4</div><h2>Выделите пластиковый предмет четырьмя точками</h2><p>Нажмите четыре угла предмета по кругу. Зелёная рамка — стикер, красная — цвет, который следует исключить (например, кожа). Готовые точки можно перетаскивать. Щипок или колесо приближает снимок, двумя пальцами или пробелом с перетаскиванием можно его сдвинуть.</p>
 <div class="selection-tools"><button class="btn alt active" data-kind="positive">+ Выделить стикер</button><button class="btn alt" data-kind="negative">− Исключить лишний цвет</button></div>
 <div class="stage"><div class="preview" id="freeze-box"><div id="image-layer" class="frame"><img id="frozen" alt="Зафиксированный кадр"><svg id="samples" viewBox="0 0 1000 1000" preserveAspectRatio="none"></svg></div></div></div>
 <div class="tools"><div class="zoom"><button id="zoom-out" aria-label="Уменьшить изображение">−</button><span id="zoom-label">100%</span><button id="zoom-in" aria-label="Увеличить изображение">+</button></div><span class="muted small" id="sample-count">Выделений: 0</span></div>
 <div class="selection-list" id="selections"></div>
 <div class="actions"><button class="btn ghost" id="undo">Отменить угол</button><button class="btn ghost" id="delete">Удалить выделение</button><button class="btn alt" data-go="1">Другой снимок</button></div>
 <div class="actions"><button class="btn" id="learn">Запомнить цвет и проверить →</button></div></div>
-<div id="panel-3" class="card hidden"><div class="eyebrow">Шаг 4 из 4</div><h2>Проверьте результат в движении</h2><p>Передвигайте, поворачивайте и частично закрывайте рукой элементы. Контуры должны оставаться устойчивыми. При ошибках можно повторить настройку.</p><div class="preview" id="test-box"><img id="testing" alt="Камера с выделением элементов"><svg id="tracks" viewBox="0 0 1000 1000" preserveAspectRatio="none"></svg></div><div class="metric"><span>Отслеживаются</span><strong id="count">0</strong></div><div class="metric"><span>Распознавание</span><strong id="fps">— FPS</strong></div><div class="metric"><span>Обработка одного кадра</span><strong id="latency">— мс</strong></div><div class="metric"><span>Пропущено кадров</span><strong id="skips">0</strong></div><div class="actions"><a class="btn alt" href="/tracking">◩ Режим отслеживания</a><button class="btn alt" data-go="1">Настроить заново</button><button class="btn" id="finish">К играм →</button></div><div id="ready" class="info hidden">✓ Распознавание настроено и сохранено. Можно переходить к разработке и запуску игр.</div></div>
+<div id="panel-3" class="card hidden"><div class="eyebrow">Шаг 4 из 4</div><h2>Проверьте результат в движении</h2><p>Передвигайте, поворачивайте и частично закрывайте рукой элементы. Контуры должны оставаться устойчивыми. При ошибках можно повторить настройку.</p><div class="preview" id="test-box"><img id="testing" alt="Камера с выделением элементов"><svg id="tracks" viewBox="0 0 1000 1000" preserveAspectRatio="none"></svg></div><div class="metric"><span>Отслеживаются</span><strong id="count">0</strong></div><div class="metric"><span>Распознавание</span><strong id="fps">— FPS</strong></div><div class="metric"><span>Обработка одного кадра</span><strong id="latency">— мс</strong></div><div class="metric"><span>Пропущено кадров</span><strong id="skips">0</strong></div><div class="actions"><a class="btn alt" href="/tracking">◩ Режим отслеживания</a><button class="btn alt" data-go="1">Новый снимок</button><button class="btn alt" data-go="0">Сменить фон</button><button class="btn" id="finish">Сохранить и перейти к играм →</button></div><div id="ready" class="info hidden">Распознавание настроено и сохранено.</div></div>
 <div class="actions"><a class="btn" href="/games">Игры и управление →</a><a class="btn alt" href="/tracking">Отслеживание объектов</a></div><div class="foot">Interactive Surface · Локальная настройка · Без облака</div></main>
 <script>
-(()=>{'use strict';const $=id=>document.getElementById(id);let token='',step=0,bg='black',regions=[],draft=[],kind='positive',selected=-1,drag=null,zoom=1,interval=null;
+(()=>{'use strict';const $=id=>document.getElementById(id);let token='',step=0,bg='black',regions=[],draft=[],kind='positive',selected=-1,drag=null,zoom=1,offset=[0,0],interval=null;
 function err(e){const box=$('error');box.textContent=e.message||String(e);box.classList.remove('hidden');setTimeout(()=>box.classList.add('hidden'),6000)}
 async function api(path,data){const opt={headers:{'X-Control-Token':token}};if(data!==undefined){opt.method='POST';opt.headers['Content-Type']='application/json';opt.body=JSON.stringify(data)}const r=await fetch('/api/'+path,opt);const content=await r.json().catch(()=>({}));if(!r.ok)throw Error(content.detail||'Ошибка сервера');return content}
 function url(path){return path+(path.includes('?')?'&':'?')+'token='+encodeURIComponent(token)}
-function goto(n){step=n;for(let i=0;i<4;i++){$('panel-'+i).classList.toggle('hidden',i!==n);document.querySelector('[data-step="'+i+'"]').classList.toggle('active',i===n)}if(n===1)$('live').src=url('/api/camera/stream?r='+Date.now());if(n===3){$('testing').src=url('/api/camera/stream?r='+Date.now());poll();}else{if(interval)clearInterval(interval);interval=null}window.scrollTo(0,0)}
+function goto(n){step=n;for(let i=0;i<4;i++){$('panel-'+i).classList.toggle('hidden',i!==n);document.querySelector('[data-step="'+i+'"]').classList.toggle('active',i===n)}if(n!==1)$('live').removeAttribute('src');if(n!==3)$('testing').removeAttribute('src');if(n===1)$('live').src=url('/api/camera/stream?r='+Date.now());if(n===3){$('testing').src=url('/api/camera/stream?r='+Date.now());poll();}else{if(interval)clearInterval(interval);interval=null}window.scrollTo(0,0)}
 function drawSamples(){const pts=a=>a.map(p=>(p[0]*1000).toFixed(1)+','+(p[1]*1000).toFixed(1)).join(' ');let html='';regions.forEach((r,i)=>{const exclude=r.kind==='negative';html+='<polygon class="region '+(exclude?'exclude':'')+'" points="'+pts(r.points)+'"/>';r.points.forEach((p,j)=>{html+='<circle class="select-hit" cx="'+(p[0]*1000)+'" cy="'+(p[1]*1000)+'" r="37" data-region="'+i+'" data-corner="'+j+'"/><circle class="control-point" cx="'+(p[0]*1000)+'" cy="'+(p[1]*1000)+'" r="11"/>'})});if(draft.length){html+='<polyline fill="none" stroke="'+(kind==='negative'?'#ff959e':'#8bffca')+'" stroke-width="2" points="'+pts(draft)+'"/>';draft.forEach(p=>{html+='<circle cx="'+(p[0]*1000)+'" cy="'+(p[1]*1000)+'" r="10" fill="#e0fff0"/>'})}$('samples').innerHTML=html;$('sample-count').textContent='Стикеры: '+regions.filter(x=>x.kind==='positive').length+' · исключения: '+regions.filter(x=>x.kind==='negative').length+' · угол '+(draft.length+1)+'/4';$('selections').innerHTML=regions.map((r,i)=>'<button data-sel="'+i+'" class="'+(i===selected?'selected':'')+'">'+(r.kind==='negative'?'Исключение ':'Стикер ')+(i+1)+'</button>').join('');document.querySelectorAll('[data-sel]').forEach(el=>el.onclick=()=>{selected=Number(el.dataset.sel);draft=[];drawSamples()})}
-function setZoom(n){zoom=Math.max(1,Math.min(3,n));$('image-layer').style.transform='scale('+zoom+')';$('zoom-label').textContent=Math.round(zoom*100)+'%'}
-function getPoint(e){const box=$('image-layer').getBoundingClientRect();return [Math.max(0,Math.min(1,(e.clientX-box.left)/box.width)),Math.max(0,Math.min(1,(e.clientY-box.top)/box.height))]}
-$('freeze-box').addEventListener('pointerdown',e=>{if(step!==2)return;if(e.target.hasAttribute('data-corner')){selected=Number(e.target.dataset.region);drag={region:selected,corner:Number(e.target.dataset.corner),id:e.pointerId};$('samples').setPointerCapture(e.pointerId);e.preventDefault();return}draft.push(getPoint(e));if(draft.length===4){regions.push({kind,points:draft.map(p=>p.slice())});selected=regions.length-1;draft=[]}drawSamples();e.preventDefault()});
-$('samples').addEventListener('pointermove',e=>{if(!drag||drag.id!==e.pointerId)return;regions[drag.region].points[drag.corner]=getPoint(e);drawSamples();e.preventDefault()});const clearDrag=()=>{drag=null};$('samples').addEventListener('pointerup',clearDrag);$('samples').addEventListener('pointercancel',clearDrag);
+const pointers=new Map();
+let gesture=null,space=false;
+const viewport=$('freeze-box');
+const local=e=>{const box=viewport.getBoundingClientRect();return [e.clientX-box.left,e.clientY-box.top];};
+const middle=(a,b)=>a.map((v,i)=>(v+b[i])/2);
+const distance=(a,b)=>Math.max(1,Math.hypot(a[0]-b[0],a[1]-b[1]));
+function renderZoom(){
+ const bounds=viewport.getBoundingClientRect();
+ offset=offset.map((v,i)=>Math.min(0,Math.max(v,(1-zoom)*(i?bounds.height:bounds.width))));
+ $('image-layer').style.transform='translate('+offset[0]+'px,'+offset[1]+'px) scale('+zoom+')';
+ $('zoom-label').textContent=Math.round(zoom*100)+'%';
+}
+function setZoom(n, at=[viewport.clientWidth/2,viewport.clientHeight/2]){
+ const next=Math.max(1,Math.min(8,n));
+ offset=offset.map((v,i)=>at[i]-(at[i]-v)*next/zoom);
+ zoom=next;
+ renderZoom();
+}
+function getPoint(e){
+ const box=$('image-layer').getBoundingClientRect();
+ return [Math.max(0,Math.min(1,(e.clientX-box.left)/box.width)),Math.max(0,Math.min(1,(e.clientY-box.top)/box.height))];
+}
+viewport.addEventListener('pointerdown',e=>{
+ if(step!==2)return;
+ const pos=local(e);
+ pointers.set(e.pointerId,pos);
+ viewport.setPointerCapture(e.pointerId);
+ if(pointers.size===2){
+  const [a,b]=pointers.values();
+  drag=null;
+  gesture={pinch:true,distance:distance(a,b),middle:middle(a,b)};
+ }else if(pointers.size===1){
+  const corner=e.target.dataset.corner;
+  if(corner!==undefined&&!space&&e.button===0){
+   selected=Number(e.target.dataset.region);
+   drag={region:selected,corner:Number(corner),id:e.pointerId};
+  }
+  gesture={start:pos,last:pos,pan:space||e.button!==0,moved:false};
+ }
+ e.preventDefault();
+});
+viewport.addEventListener('pointermove',e=>{
+ if(!pointers.has(e.pointerId))return;
+ const pos=local(e);
+ pointers.set(e.pointerId,pos);
+ if(pointers.size>=2&&gesture?.pinch){
+  const [a,b]=pointers.values(), next=middle(a,b);
+  setZoom(zoom*distance(a,b)/gesture.distance,gesture.middle);
+  offset=offset.map((v,i)=>v+next[i]-gesture.middle[i]);renderZoom();
+  gesture={pinch:true,distance:distance(a,b),middle:next};
+ }else if(drag?.id===e.pointerId){
+  regions[drag.region].points[drag.corner]=getPoint(e);drawSamples();
+ }else if(gesture?.start){
+  if(distance(pos,gesture.start)>5)gesture.moved=true;
+  if(gesture.pan||(gesture.moved&&zoom>1)){
+   offset=offset.map((v,i)=>v+pos[i]-gesture.last[i]);renderZoom();
+  }
+  gesture.last=pos;
+ }
+});
+function endPointer(e){
+ if(!pointers.has(e.pointerId))return;
+ if(e.type==='pointerup'&&pointers.size===1&&!gesture?.pinch&&!gesture?.moved&&!gesture?.pan&&!drag){
+  draft.push(getPoint(e));
+  if(draft.length===4){regions.push({kind,points:draft});selected=regions.length-1;draft=[];}
+  drawSamples();
+ }
+ pointers.delete(e.pointerId);
+ drag=null;
+ if(!pointers.size)gesture=null;
+}
+for(const type of ['pointerup','pointercancel','lostpointercapture'])viewport.addEventListener(type,endPointer);
+viewport.addEventListener('wheel',e=>{e.preventDefault();setZoom(zoom*Math.exp(-e.deltaY*.002),local(e));},{passive:false});
+document.addEventListener('keydown',e=>{if(step===2&&e.code==='Space'&&!e.target.matches('button,input,textarea')){e.preventDefault();space=true;}});
+document.addEventListener('keyup',e=>{if(e.code==='Space')space=false;});
+window.addEventListener('blur',()=>space=false);
 document.querySelectorAll('[data-kind]').forEach(el=>el.onclick=()=>{kind=el.dataset.kind;selected=-1;draft=[];document.querySelectorAll('[data-kind]').forEach(b=>b.classList.toggle('active',b===el));drawSamples()});
 $('undo').onclick=()=>{if(draft.length)draft.pop();else if(regions.length)regions.pop();selected=-1;drawSamples()};
 $('delete').onclick=()=>{if(selected>=0&&selected<regions.length)regions.splice(selected,1);else draft=[];selected=-1;drawSamples()};
 $('zoom-in').onclick=()=>setZoom(zoom+.5);$('zoom-out').onclick=()=>setZoom(zoom-.5);
 document.querySelectorAll('[data-bg]').forEach(b=>b.onclick=()=>{bg=b.dataset.bg;document.querySelectorAll('[data-bg]').forEach(c=>c.classList.toggle('selected',c===b))});
 $('set-bg').onclick=async()=>{try{const result=await api('recognition/background',{background:bg});goto(result.configured?3:1)}catch(e){err(e)}};
-$('capture').onclick=async()=>{try{await api('recognition/capture',{});regions=[];draft=[];kind='positive';selected=-1;drawSamples();setZoom(1);$('frozen').src=url('/api/recognition/snapshot?r='+Date.now());goto(2)}catch(e){err(e)}};
-$('learn').onclick=async()=>{try{if(draft.length)throw Error('Завершите выбор четырёх углов');const good=regions.filter(r=>r.kind==='positive').map(r=>r.points),bad=regions.filter(r=>r.kind==='negative').map(r=>r.points);if(!good.length)throw Error('Выделите хотя бы один стикер четырьмя точками');await api('recognition/learn',{regions:good,negative_regions:bad});await api('recognition/finish',{});goto(3)}catch(e){err(e)}};
-$('finish').onclick=()=>{location.href='/games'};
+$('capture').onclick=async()=>{try{const shot=await api('recognition/capture',{});const [w,h]=shot.resolution;for(const id of ['freeze-box','live-box','test-box'])$(id).style.aspectRatio=w+'/'+h;regions=[];draft=[];kind='positive';selected=-1;drawSamples();setZoom(1);$('frozen').src=url('/api/recognition/snapshot?r='+Date.now());goto(2)}catch(e){err(e)}};
+$('learn').onclick=async()=>{try{if(draft.length)throw Error('Завершите выбор четырёх углов');const good=regions.filter(r=>r.kind==='positive').map(r=>r.points),bad=regions.filter(r=>r.kind==='negative').map(r=>r.points);if(!good.length)throw Error('Выделите хотя бы один стикер четырьмя точками');await api('recognition/learn',{regions:good,negative_regions:bad,preview:true});goto(3)}catch(e){err(e)}};
+$('finish').onclick=async()=>{try{await api('recognition/finish',{});location.href='/games';}catch(e){err(e)}};
 document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>goto(Number(b.dataset.go)));
 async function poll(){if(interval)clearInterval(interval);const update=async()=>{if(step!==3)return;try{const s=await api('recognition/state');$('count').textContent=s.objects.length;$('fps').textContent=s.fps+' FPS';$('latency').textContent=s.processing_ms+' мс';$('skips').textContent=s.frames_skipped;const pts=p=>p.map(v=>v.map(n=>Math.round(n*1000)).join(',')).join(' ');$('tracks').innerHTML=s.objects.filter(o=>o.camera_corners&&o.camera_corners.length===4).map(o=>'<polygon class="track '+(o.state==='occluded'?'occluded':'')+'" points="'+pts(o.camera_corners)+'"/><text class="tracknum" x="'+Math.round(o.camera_corners[0][0]*1000)+'" y="'+Math.round(o.camera_corners[0][1]*1000-15)+'">'+o.id+'</text>').join('')}catch(e){err(e)}};update();interval=setInterval(update,130)}
-async function init(){const candidate=new URLSearchParams(location.search).get('token');if(candidate){sessionStorage.setItem('surfaceKey',candidate);history.replaceState({},'',location.pathname)}token=sessionStorage.getItem('surfaceKey')||'';const r=await fetch('/api/session',{headers:token?{'X-Control-Token':token}:{}}).then(r=>r.json());if(r.token){token=r.token;sessionStorage.setItem('surfaceKey',token)}if(!r.authorized){$('locked').classList.remove('hidden');for(let i=0;i<4;i++)$('panel-'+i).classList.add('hidden');return}const state=await api('state');if(!state.verified)throw Error('Сначала завершите калибровку камеры и проектора');bg=state.recognition.background||'black';document.querySelectorAll('[data-bg]').forEach(el=>el.classList.toggle('selected',el.dataset.bg===bg));if(state.recognition.configured){goto(3)}else{goto(0)}}init().catch(err);
+async function init(){const candidate=new URLSearchParams(location.search).get('token');if(candidate){sessionStorage.setItem('surfaceKey',candidate);history.replaceState({},'',location.pathname)}token=sessionStorage.getItem('surfaceKey')||'';const r=await fetch('/api/session',{headers:token?{'X-Control-Token':token}:{}}).then(r=>r.json());if(r.token){token=r.token;sessionStorage.setItem('surfaceKey',token)}if(!r.authorized){$('locked').classList.remove('hidden');for(let i=0;i<4;i++)$('panel-'+i).classList.add('hidden');return}const state=await api('state');if(!state.verified)throw Error('Сначала завершите калибровку камеры и проектора');if(state.camera.resolution){const [w,h]=state.camera.resolution;for(const id of ['freeze-box','live-box','test-box'])$(id).style.aspectRatio=w+'/'+h;}bg=state.recognition.background||'black';document.querySelectorAll('[data-bg]').forEach(el=>el.classList.toggle('selected',el.dataset.bg===bg));$('set-bg').disabled=false;if(state.recognition.configured){goto(3)}else{goto(0)}}init().catch(err);
 })();
 </script></body></html>
