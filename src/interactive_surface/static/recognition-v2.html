@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Распознавание · Interactive Surface</title>
+<link rel="stylesheet" href="/operator.css">
+<style>
+*{box-sizing:border-box}body{margin:0}main{max-width:1320px;margin:auto;padding:16px}
+h1{margin:.5em 0}h2{font-size:1.2rem;margin:.5em 0}nav,.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+a{color:var(--accent)}button,select,input{font:inherit;color:inherit;background:#242d38;border:1px solid #53677c;border-radius:8px;padding:8px}
+button{min-height:44px;cursor:pointer}button:disabled{opacity:.5;cursor:default}
+button.primary,[aria-current=true]{background:#94d6ff;color:#102332}
+label{display:inline-flex;align-items:center;gap:8px}input[type=number]{width:6.5em}
+.stack{display:grid;gap:12px}.workspace{display:grid;grid-template-columns:minmax(0,2fr) minmax(270px,1fr);gap:12px;align-items:start}
+#view{position:relative;background:#080b0f;border-radius:8px;overflow:hidden;touch-action:none;aspect-ratio:16/9;user-select:none;max-height:70vh}
+#layer{position:absolute;inset:0;transform-origin:0 0}
+#layer>*{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#mask{opacity:.50;mix-blend-mode:screen}#overlay polygon,.wire{fill:#4effb715;stroke:#51ffb6;stroke-width:2;vector-effect:non-scaling-stroke}
+#overlay .rejected{stroke:#ffb271;fill:#ffb27117}#overlay .negative{stroke:#ff8297;fill:#ff829715}#overlay .selected{stroke:#fff;stroke-dasharray:6 4}
+#overlay .game{stroke:#94d6ff;stroke-dasharray:4 4}#overlay .zone{stroke:#cb9cff;fill:#cb9cff22}#gallery{display:flex;gap:8px;overflow:auto}
+.thumb{min-width:110px;text-align:left}.thumb img{display:block;width:94px;height:53px;object-fit:cover}small,.muted{color:var(--muted)}
+#notice{min-height:1.5em;color:#ffca96}.ranges{overflow:auto}.ranges td input{width:5em}.ranges td{padding:2px}
+#profiles-list{display:grid;gap:6px;max-width:560px}.entry{text-align:left}
+fieldset{border:1px solid var(--line);border-radius:8px;margin:8px 0}summary{cursor:pointer;padding:8px 0}
+[hidden]{display:none!important}
+@media(max-width:780px){.workspace{grid-template-columns:1fr}#view{max-height:58vh}}
+</style>
+<script defer src="/recognition-v2.js"></script>
+</head>
+<body><main>
+<header><nav><a href="/">Установка</a><a href="/games">Игры</a><a href="/recognition">Прежняя настройка цвета</a></nav><h1>Распознавание</h1></header>
+<nav aria-label="Разделы"><button data-tab="profiles">Профили</button><button data-tab="examples">Примеры</button><button data-tab="verify">Проверка</button></nav>
+<p id="notice" role="status"></p>
+<section class="card" data-panel="profiles">
+ <div class="workspace">
+  <div><h2>Профили</h2><div id="profiles-list"></div><button id="new-profile">Новый профиль</button></div>
+  <div class="stack">
+   <label>Название <input id="name" maxlength="64" placeholder="Например, пластинка для демо"></label>
+   <div id="modes" class="bar" aria-label="Тип профиля"></div>
+   <div class="bar"><button id="save">Сохранить черновик</button><button id="apply" class="primary">Применить</button><button id="revert">Вернуть применённое</button></div>
+   <div class="bar"><button id="duplicate">Дублировать</button><button id="archive">В архив</button><label><input id="archived" type="checkbox"> Показать архив</label></div>
+   <p id="revision" class="muted"></p><h2>Что управляет игрой</h2>
+   <div id="routing" class="stack"></div><button id="route-save">Сохранить выбор</button>
+  </div>
+ </div>
+</section>
+<section class="workspace" id="editor" hidden>
+ <section class="card">
+  <div class="bar"><button id="frozen">Снимок</button><button id="live">Живой кадр</button>
+   <button id="minus" aria-label="Уменьшить">−</button><button id="zoom">100%</button><button id="plus" aria-label="Увеличить">+</button></div>
+  <div id="view"><div id="layer"><img id="image" alt="Кадр камеры" draggable="false"><img id="mask" alt="" hidden><svg id="overlay" viewBox="0 0 1000 1000" preserveAspectRatio="none"></svg></div></div>
+  <small>Колесо или щипок — масштаб. Два пальца, средняя кнопка или инструмент «Сдвиг» — перемещение.</small>
+  <p id="candidate" aria-live="polite"></p>
+  <div id="gallery"></div>
+ </section>
+ <aside class="card stack">
+  <div data-panel="examples">
+   <h2>Условия съёмки</h2>
+   <div class="bar"><select id="light"><option value="#000000">Чёрный</option><option value="#ffffff">Белый</option><option value="#808080">Серый</option><option value="custom">Свой цвет</option><option value="scene">Сцена игры</option></select><input id="rgb" type="color" aria-label="Свой цвет"><button id="light-show">Показать</button><button id="light-restore">Вернуть вывод</button></div>
+   <label>Метка условия <input id="condition" maxlength="64" placeholder="Например, синяя сцена"></label>
+   <div class="bar"><label><input id="confirm-light" type="checkbox"> Свет уже на стене</label></div>
+   <div class="bar"><button id="capture" class="primary">Добавить кадр</button><button id="empty">Снять пустую стену</button><button id="delete">Удалить кадр</button></div>
+   <h2>Разметка кадра</h2>
+   <select id="tool" aria-label="Инструмент"><option value="box">Рамка / клик по контуру</option><option value="pipette">Пипетка</option><option value="corners">Четыре угла</option><option value="pan">Сдвиг кадра</option></select>
+   <select id="kind" aria-label="Тип"><option value="positive">Пластинка</option><option value="negative">Исключить цвет</option><option value="false">Ложный объект</option><option value="hand">Кисть</option></select>
+   <div class="bar"><button id="undo">Отменить выделение</button><button id="miss">Кисть пропущена</button><button id="suggest" class="primary">Рассчитать по образцам</button></div>
+   <label><input id="current-condition" type="checkbox"> Только указанное условие</label><p id="quota" class="muted"></p>
+  </div>
+  <div data-panel="verify">
+   <h2>Проверка черновика</h2>
+   <div class="bar"><label><input id="rejected" type="checkbox" checked> Отклонённые</label><label><input id="game-overlay" type="checkbox"> Игровой контур</label>
+   <select id="mask-mode" aria-label="Маска"><option value="">Без маски</option><option value="colour">Цветовая маска</option><option value="excluded">Маска исключений</option></select></div>
+   <div class="bar"><button id="run">Обновить</button><button id="exclude-colour">Исключить цвет</button><button id="exclude-zone">Игнорировать область</button><button id="mark-false">Запомнить ошибку</button></div>
+   <p id="report" class="muted"></p>
+   <label>Ширина цвета <input id="colour-width" type="range" min="0.5" max="2.5" step=".05" value="1"></label>
+   <details><summary>Диапазоны HSV</summary><div id="ranges"></div></details>
+   <details><summary>Размер, форма и активация</summary><div id="limits" class="stack"></div>
+   <label>Пропорция стены <input id="aspect" type="number" step=".01" min=".25" max="8"></label>
+   <label>Условие и эталон фона <input id="map-condition" placeholder="Метка пустого кадра"></label>
+   <label><input id="condition-preview" type="checkbox" checked> Править выбранное условие</label><label>Активация кисти <select id="hand-activation"><option value="gesture">Открытая ладонь</option><option value="start_zone">Стартовая зона слева внизу</option></select></label>
+   <div id="zones" class="bar"></div></details>
+   <div class="bar"><button id="save-verify">Сохранить черновик</button><button id="apply-verify" class="primary">Применить</button></div>
+  </div>
+ </aside>
+</section>
+</main></body></html>

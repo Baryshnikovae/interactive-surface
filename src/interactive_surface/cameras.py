@@ -76,6 +76,7 @@ class CameraService:
     def __init__(self):
         self.lock = threading.RLock()
         self.capture = None
+        self.device_lock = threading.RLock()
         self.selected: str | None = None
         self.resolution = (1280, 720)
         self.simulation = False
@@ -100,51 +101,56 @@ class CameraService:
         choices = self.devices()
         if device_id not in {c["id"] for c in choices}:
             raise ValueError("Камера не найдена. Обновите список устройств")
-        with self.lock:
+        with self.device_lock:
             if self.capture is not None:
                 self.capture.release()
                 self.capture = None
-            self.simulation = device_id == "simulation"
-            self.selected = device_id
-            self.resolution = width, height
-            self.frame = synthetic_frame() if self.simulation else None
-            self.frame_seq += 1
-            self.frame_time = time.monotonic()
-            self.jpeg_cache = None
-            self.jpeg_seq = -1
-            if not self.simulation:
-                arg = int(device_id) if device_id.isdigit() else device_id
-                backend = cv2.CAP_DSHOW if sys.platform == "win32" else cv2.CAP_V4L2 if sys.platform.startswith("linux") else cv2.CAP_ANY
-                cap = cv2.VideoCapture(arg, backend)
+            simulation = device_id == "simulation"
+            error = ""
+            if not simulation:
+                arg=int(device_id) if device_id.isdigit() else device_id
+                backend=cv2.CAP_DSHOW if sys.platform=="win32" else cv2.CAP_V4L2 if sys.platform.startswith("linux") else cv2.CAP_ANY
+                cap=cv2.VideoCapture(arg,backend)
                 if not cap.isOpened():
                     cap.release()
-                    self.selected = None
-                    self.error = "Не удалось открыть камеру"
-                    raise ValueError(self.error)
-                cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
-                cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
-                self.capture = cap
-            self.error = ""
+                    error="Не удалось открыть камеру"
+                else:
+                    cap.set(cv2.CAP_PROP_FRAME_WIDTH,width)
+                    cap.set(cv2.CAP_PROP_FRAME_HEIGHT,height)
+                    self.capture=cap
+            frame = synthetic_frame() if simulation else None
+            with self.lock:
+                self.simulation=simulation
+                self.selected=None if error else device_id
+                self.resolution=(width,height)
+                self.frame=frame
+                self.frame_seq+=1
+                self.frame_time=time.monotonic()
+                self.jpeg_cache=None
+                self.jpeg_seq=-1
+                self.error=error
+            if error:
+                raise ValueError(error)
         return self.status()
 
     def _capture_loop(self) -> None:
         while self.running:
             started = time.monotonic()
-            with self.lock:
+            with self.device_lock:
                 if self.simulation:
-                    if self.frame is None:
-                        self.frame = synthetic_frame()
-                    self.frame_seq += 1
-                    self.frame_time = time.monotonic()
+                    with self.lock:
+                        self.frame_seq+=1
+                        self.frame_time=time.monotonic()
                 elif self.capture is not None:
-                    ok, frame = self.capture.read()
-                    if ok and frame is not None:
-                        self.frame = frame
-                        self.frame_seq += 1
-                        self.frame_time = time.monotonic()
-                        self.error = ""
-                    else:
-                        self.error = "Нет кадров. Проверьте подключение камеры"
+                    ok,frame=self.capture.read()
+                    with self.lock:
+                        if ok and frame is not None:
+                            self.frame=frame
+                            self.frame_seq+=1
+                            self.frame_time=time.monotonic()
+                            self.error=""
+                        else:
+                            self.error="Нет кадров. Проверьте подключение камеры"
             time.sleep(max(.002, 1 / 30 - (time.monotonic() - started)))
 
     def get_latest(self):
@@ -153,15 +159,19 @@ class CameraService:
 
     def jpeg(self) -> bytes | None:
         with self.lock:
-            if self.frame is None:
+            frame,seq=self.frame,self.frame_seq
+            if frame is None:
                 return None
-            if self.jpeg_seq != self.frame_seq:
-                success, buffer = cv2.imencode(".jpg", self.frame, [cv2.IMWRITE_JPEG_QUALITY, 76])
-                if not success:
-                    return None
-                self.jpeg_cache = buffer.tobytes()
-                self.jpeg_seq = self.frame_seq
-            return self.jpeg_cache
+            if seq==self.jpeg_seq:
+                return self.jpeg_cache
+        success,buffer=cv2.imencode(".jpg",frame,[cv2.IMWRITE_JPEG_QUALITY,76])
+        if not success:
+            return None
+        data=buffer.tobytes()
+        with self.lock:
+            if self.frame_seq==seq:
+                self.jpeg_cache,self.jpeg_seq=data,seq
+        return data
 
     def status(self) -> dict:
         with self.lock:
@@ -171,7 +181,9 @@ class CameraService:
     def close(self) -> None:
         self.running = False
         self.worker.join(timeout=2)
-        with self.lock:
+        if self.worker.is_alive():
+            return
+        with self.device_lock:
             if self.capture is not None:
                 self.capture.release()
                 self.capture = None

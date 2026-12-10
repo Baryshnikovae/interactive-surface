@@ -93,6 +93,17 @@ def create_app(lan_url: str | None = None, controller: Controller | None = None,
             raise HTTPException(401, "Требуется подключение оператора через QR-код")
         return True
 
+    from .recognition_api import router as recognition_router
+    app.include_router(recognition_router(c, authorized))
+
+    @app.get("/recognition-v2", include_in_schema=False)
+    def recognition_v2_page():
+        return FileResponse(PAGE.parent / "recognition-v2.html", media_type="text/html")
+
+    @app.get("/recognition-v2.js", include_in_schema=False)
+    def recognition_v2_script():
+        return FileResponse(PAGE.parent / "recognition-v2.js", media_type="text/javascript")
+
     @app.get("/", include_in_schema=False)
     def home() -> FileResponse:
         return FileResponse(PAGE, media_type="text/html")
@@ -353,7 +364,7 @@ def create_app(lan_url: str | None = None, controller: Controller | None = None,
     def visual():
         from .geometry import WALL, homography, quad, transform
         p=c.projector.status()
-        output={"mode":p["mode"],"quad":p["quad"],"active":p["active"],"screen":p["screen"],"background":p["background"],"active_point":p["active_point"]}
+        output={"mode":p["mode"],"quad":p["quad"],"active":p["active"],"screen":p["screen"],"background":p["background"],"sample_light":p["sample_light"],"active_point":p["active_point"]}
         if p["mode"] == "menu":
             output["menu"] = c.selection.frame
         if p["mode"] == "game":

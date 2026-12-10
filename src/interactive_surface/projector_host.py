@@ -37,6 +37,7 @@ class ProjectionWindow(QWidget):
         super().__init__()
         self.mode = "calibrate"
         self.background = "black"
+        self.sample_light = None
         self.quad = [[.12,.13],[.88,.13],[.88,.87],[.12,.87]]
         self.identity = 1
         self.game_frame = {}
@@ -80,7 +81,7 @@ class ProjectionWindow(QWidget):
             painter.end()
             return
         if self.mode == "background":
-            painter.fillRect(self.rect(), QColor("#000000" if self.background == "black" else "#ffffff"))
+            painter.fillRect(self.rect(), QColor(self.sample_light or ("#000000" if self.background == "black" else "#ffffff")))
             return
         if self.mode == "ready":
             background = QLinearGradient(0, 0, w, h)
@@ -201,6 +202,8 @@ def main():
                     win.show_screen(scr[idx])
             if typ=="mode" and cmd.get("mode") in ("calibrate","verify","ready","identify","background","game","menu"):
                 win.mode=cmd["mode"]
+            if typ=="sample_light":
+                win.sample_light=cmd.get("colour")
             if typ=="background" and cmd.get("background") in ("black", "white"):
                 win.background=cmd["background"]
             if typ=="quad" and isinstance(cmd.get("points"),list) and len(cmd["points"])==4:

@@ -36,6 +36,7 @@ class ProjectorService:
         self.quad = [[.12,.13],[.88,.13],[.88,.87],[.12,.87]]
         self.virtual = False
         self.background = "black"
+        self.sample_light = None
         self.error = ""
         self.display = None
         self.active_point = None
@@ -108,6 +109,11 @@ class ProjectorService:
             self.mode=mode
             self._send({"action":"mode","mode":mode})
 
+    def set_sample_light(self, colour):
+        with self.lock:
+            self.sample_light=colour
+            self._send({"action":"sample_light","colour":colour})
+
     def set_background(self, background: str):
         if background not in ("black", "white"):
             raise ValueError("Некорректный цвет фона")
@@ -152,4 +158,4 @@ class ProjectorService:
     def status(self):
         with self.lock:
             active=self.virtual or (self.proc is not None and self.proc.poll() is None)
-            return {"active":active, "screen":self.screen_id if active else None, "virtual":self.virtual, "mode":self.mode, "quad":self.quad, "background":self.background, "error":self.error, "display":self.display, "windowed":getattr(self, "windowed", False) if active and not self.virtual else False, "active_point":self.active_point}
+            return {"active":active, "screen":self.screen_id if active else None, "virtual":self.virtual, "mode":self.mode, "quad":self.quad, "background":self.background, "sample_light":self.sample_light, "error":self.error, "display":self.display, "windowed":getattr(self, "windowed", False) if active and not self.virtual else False, "active_point":self.active_point}
