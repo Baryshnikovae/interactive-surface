@@ -28,6 +28,12 @@ class Controller:
         self.camera = CameraService()
         self.projector = ProjectorService()
         self.store = store or Store()
+        self.ledge_store = Store(self.store.path.with_name("wall-ledge.json"))
+        data = self.ledge_store.read()
+        height = data.get("height", .5)
+        self.ledge = {"enabled": data.get("enabled") is True,
+                      "height": float(height) if isinstance(height, (int, float)) and 0 <= height <= 1 else .5}
+        self.ledge_preview = None
         self.theme_store = Store(self.store.path.with_name("theme-settings.json"))
         theme_data = self.theme_store.read()
         self.variants = theme_data.get("variants", {})
@@ -166,6 +172,33 @@ class Controller:
             return []
         return [o for o in state["objects"] if o["last_seen_age_ms"]+age<=100
                 and (target!="menu" or o["state"]=="tracked")]
+
+    def set_ledge(self, enabled, height):
+        import math
+        if type(enabled) is not bool or isinstance(height, bool) or not isinstance(height, (int, float)) or not math.isfinite(height) or not 0 <= height <= 1:
+            raise ValueError("Высота должна быть от 0 до 100%")
+        with self.lock:
+            self.ledge_store.write({"enabled": enabled, "height": float(height)})
+            self.ledge = {"enabled": enabled, "height": float(height)}
+            if self.ledge_preview is not None:
+                self.projector.set_ledge_preview(float(height))
+            return self.ledge.copy()
+
+    def preview_ledge(self, enabled):
+        with self.lock:
+            if enabled:
+                if not self.verified or not self.projector.status()["active"]:
+                    raise ValueError("Сначала подключите экран и завершите совмещение")
+                if self.ledge_preview is None:
+                    self.ledge_preview = self.projector.mode
+                self.projector.set_ledge_preview(self.ledge["height"])
+                self.projector.set_mode("ledge")
+            elif self.ledge_preview is not None:
+                previous = self.ledge_preview
+                self.ledge_preview = None
+                if self.projector.mode == "ledge":
+                    self.projector.set_mode(previous)
+            return self.projector.status()
 
     def devices(self) -> dict:
         screens = self.projector.screens()
@@ -306,7 +339,8 @@ class Controller:
                 "display":projector["display"],
                 "windowed":projector["windowed"],
                 "projector_resolution":list(calibration.projector_resolution),
-                "camera_quad":self.camera_quad,
+                "ledge":self.ledge.copy(),
+            "camera_quad":self.camera_quad,
                 "projector_quad":self.projector_quad,
                 "matrices":calibration.info(),
                 "simulation": camera["simulation"] or projector["virtual"],
@@ -454,6 +488,7 @@ class Controller:
 
     def state(self) -> dict:
         return {
+            "ledge":self.ledge.copy(),
             "camera_quad":self.camera_quad,
             "projector_quad":self.projector_quad,
             "camera":self.camera.status(),

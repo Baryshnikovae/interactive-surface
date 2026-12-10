@@ -176,6 +176,22 @@ def create_app(lan_url: str | None = None, controller: Controller | None = None,
         qr.make_image(fill_color="black",back_color="white").save(stream,format="PNG")
         return Response(stream.getvalue(),media_type="image/png",headers={"Cache-Control":"no-store"})
 
+    @app.post("/api/ledge", dependencies=[Depends(authorized)])
+    def set_ledge(data: dict):
+        try:
+            return c.set_ledge(data["enabled"], data["height"])
+        except (ValueError, KeyError, TypeError, OSError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.post("/api/ledge/preview", dependencies=[Depends(authorized)])
+    def preview_ledge(data: dict):
+        if type(data.get("enabled")) is not bool:
+            raise HTTPException(400, "Укажите режим просмотра")
+        try:
+            return c.preview_ledge(data["enabled"])
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
     @app.get("/api/devices",dependencies=[Depends(authorized)])
     def devices():
         return c.devices()
@@ -364,7 +380,10 @@ def create_app(lan_url: str | None = None, controller: Controller | None = None,
     def visual():
         from .geometry import WALL, homography, quad, transform
         p=c.projector.status()
-        output={"mode":p["mode"],"quad":p["quad"],"active":p["active"],"screen":p["screen"],"background":p["background"],"sample_light":p["sample_light"],"active_point":p["active_point"]}
+        output={"mode":p["mode"],"quad":p["quad"],"active":p["active"],"screen":p["screen"],"background":p["background"],"sample_light":p["sample_light"],"active_point":p["active_point"],"ledge_height":p["ledge_height"]}
+        if p["mode"] == "ledge":
+            h=homography(WALL, quad(p["quad"]))
+            output["ledge_line"]=transform(h, [[0,p["ledge_height"]],[1,p["ledge_height"]]]).tolist()
         if p["mode"] == "menu":
             output["menu"] = c.selection.frame
         if p["mode"] == "game":

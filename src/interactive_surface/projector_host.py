@@ -42,6 +42,7 @@ class ProjectionWindow(QWidget):
         self.identity = 1
         self.game_frame = {}
         self.active_point = None
+        self.ledge_height = .5
         self.menu = {}
         self.setWindowTitle("Interactive Surface — Проекция")
         self.setCursor(Qt.CursorShape.BlankCursor)
@@ -73,6 +74,17 @@ class ProjectionWindow(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         w, h = self.width(), self.height()
+        if self.mode == "ledge":
+            from .geometry import homography, WALL, transform
+            import numpy as np
+            painter.fillRect(self.rect(), QColor("#000000"))
+            matrix = homography(WALL, np.asarray(self.quad))
+            points = transform(matrix, [[0, self.ledge_height], [1, self.ledge_height]])
+            painter.setPen(QPen(QColor("#00eaff"), max(3, min(w, h)*.004)))
+            painter.drawLine(QPointF(points[0,0]*w,points[0,1]*h),
+                             QPointF(points[1,0]*w,points[1,1]*h))
+            painter.end()
+            return
         if self.mode == "menu":
             paint_menu(painter, self.menu, self.quad, w, h, self.background)
             return
@@ -200,8 +212,10 @@ def main():
                 if isinstance(idx,int) and 0<=idx<len(scr):
                     win.identity=idx+1
                     win.show_screen(scr[idx])
-            if typ=="mode" and cmd.get("mode") in ("calibrate","verify","ready","identify","background","game","menu"):
+            if typ=="mode" and cmd.get("mode") in ("calibrate","verify","ready","identify","background","game","menu","ledge"):
                 win.mode=cmd["mode"]
+            if typ=="ledge":
+                win.ledge_height=cmd.get("height", .5)
             if typ=="sample_light":
                 win.sample_light=cmd.get("colour")
             if typ=="background" and cmd.get("background") in ("black", "white"):

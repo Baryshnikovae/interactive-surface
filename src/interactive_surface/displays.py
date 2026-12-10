@@ -40,6 +40,7 @@ class ProjectorService:
         self.error = ""
         self.display = None
         self.active_point = None
+        self.ledge_height = .5
 
     def screens(self):
         return discover()
@@ -90,6 +91,7 @@ class ProjectorService:
             self.virtual = False
             self.error = ""
             self._send({"action":"quad","points":self.quad})
+            self._send({"action":"ledge","height":self.ledge_height})
             self._send({"action":"mode","mode":self.mode})
             self._send({"action":"background","background":self.background})
             return self.status()
@@ -103,11 +105,16 @@ class ProjectorService:
                 self.error = "Проекционное окно отключилось"
 
     def set_mode(self, mode: str):
-        if mode not in ("identify","calibrate","verify","ready","background","game","menu"):
+        if mode not in ("identify","calibrate","verify","ready","background","game","menu","ledge"):
             raise ValueError("Неизвестный режим проекции")
         with self.lock:
             self.mode=mode
             self._send({"action":"mode","mode":mode})
+
+    def set_ledge_preview(self, height):
+        with self.lock:
+            self.ledge_height = height
+            self._send({"action": "ledge", "height": height})
 
     def set_sample_light(self, colour):
         with self.lock:
@@ -158,4 +165,4 @@ class ProjectorService:
     def status(self):
         with self.lock:
             active=self.virtual or (self.proc is not None and self.proc.poll() is None)
-            return {"active":active, "screen":self.screen_id if active else None, "virtual":self.virtual, "mode":self.mode, "quad":self.quad, "background":self.background, "sample_light":self.sample_light, "error":self.error, "display":self.display, "windowed":getattr(self, "windowed", False) if active and not self.virtual else False, "active_point":self.active_point}
+            return {"active":active, "screen":self.screen_id if active else None, "virtual":self.virtual, "mode":self.mode, "quad":self.quad, "background":self.background, "sample_light":self.sample_light, "error":self.error, "display":self.display, "windowed":getattr(self, "windowed", False) if active and not self.virtual else False, "active_point":self.active_point, "ledge_height":self.ledge_height}
