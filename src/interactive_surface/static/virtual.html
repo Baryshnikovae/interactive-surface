@@ -1,4 +1,13 @@
 <!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Interactive Surface · Виртуальный проектор</title><style>html,body{margin:0;width:100%;height:100%;background:#eef1ed;font:16px system-ui;color:#152439;overflow:hidden}svg{width:100vw;height:100vh;display:block}canvas{position:absolute;inset:0;width:100vw;height:100vh;display:none}text{font-family:system-ui;font-weight:750}.tip{position:absolute;bottom:10px;right:14px;color:#7a828f;font-size:12px}</style></head><body><svg id="board" viewBox="0 0 1000 1000" preserveAspectRatio="none"></svg><canvas id="game-canvas" aria-label="Игровая проекция"></canvas><div class="tip">Виртуальный проектор · Для тестов · F11 — полный экран браузера</div><script>
+const lightSprites = Object.fromEntries(['creature','house','moth','flora'].map(name => {
+ const image = new Image(); image.src = '/assets/catch-light-' + name + '.png'; return [name,image];
+}));
+function lightSprite(ctx,map,name,x,y,w,h,angle=0){
+ const image=lightSprites[name]; if(!image.complete || !image.naturalWidth)return;
+ const a=map(x/1600,y/1000), b=map((x+1)/1600,y/1000), c=map(x/1600,(y+1)/1000);
+ ctx.save();ctx.transform(b[0]-a[0],b[1]-a[1],c[0]-a[0],c[1]-a[1],a[0],a[1]);
+ ctx.rotate(angle);ctx.drawImage(image,-w/2,-h,w,h);ctx.restore();
+}
 const params=new URLSearchParams(location.search);let token=params.get('token')||sessionStorage.getItem('surfaceKey')||'';if(token)sessionStorage.setItem('surfaceKey',token);history.replaceState({},'',location.pathname);const board=document.getElementById('board');const gameCanvas=document.getElementById('game-canvas');const gtx=gameCanvas.getContext('2d');let gameVisual=null,gameReceived=0;const P=p=>p.map(x=>x*1000).join(',');function draw(s){if(s.mode==='game' && s.game?.game==='catch_light'){
  board.style.display='none';gameCanvas.style.display='block';gameVisual=null;
  const state=s.game, light=state.light;
@@ -7,9 +16,13 @@ const params=new URLSearchParams(location.search);let token=params.get('token')|
  const ctx=gtx,map=projectorMap(s.quad,innerWidth,innerHeight);
  ctx.fillStyle='#000';ctx.fillRect(0,0,innerWidth,innerHeight);
  const circle=(x,y,r,color)=>{const [px,py]=map(x,y);ctx.fillStyle=color;ctx.beginPath();ctx.arc(px,py,r*Math.min(innerWidth,innerHeight)/1000,0,7);ctx.fill();};
- const [hx,hy]=map(...light.home);ctx.fillStyle='#d5b076';ctx.fillRect(hx-28,hy-45,56,70);
- ctx.fillStyle='#ffe2a0';ctx.fillRect(hx-8,hy-23,16,48);
- circle(light.x,light.y,20,'#ffe7b0');circle(...light.hazard,10,'#d4ad72');
+ const t=light.elapsed||0;
+ for(const [x,y,w] of [[180,920,220],[1510,925,190],[1030,920,150]])lightSprite(ctx,map,'flora',x,y,w,w*.67);
+ lightSprite(ctx,map,'house',light.home[0]*1600,light.home[1]*1000+78,290,290);
+ if(t>6 && light.state!=='delivered') lightSprite(ctx,map,'moth',light.hazard[0]*1600,light.hazard[1]*1000+48+3*Math.sin(t*5),140,96,.08*Math.sin(t*4));
+ const lx=light.state==='delivered'?light.home[0]*1600-80:light.x*1600;
+ const ly=light.state==='delivered'?light.home[1]*1000:light.y*1000;
+ lightSprite(ctx,map,'creature',lx,ly+30+2*Math.sin(t*3),158,163,light.state==='falling'?.28*Math.sin(t*7):light.state==='riding'?.14*Math.sin(t*6):0);
  ctx.fillStyle='#f5d393';ctx.font='20px system-ui';ctx.textAlign='center';ctx.fillText('Поймай и бережно доставь домой · '+state.score+' / '+state.target,innerWidth/2,40);
  if(light.ledge?.enabled){const [x1,y1]=map(.08,light.spawn_y),[x2,y2]=map(.32,light.spawn_y);ctx.strokeStyle='#b89a69';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();}
  return;

@@ -1,8 +1,10 @@
 """Luminous woodland artwork drawn at wall resolution."""
 import math
+from functools import lru_cache
+from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainterPath, QPen, QRadialGradient
+from PySide6.QtGui import QColor, QFont, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
 
 from .game_render import _glow
 
@@ -26,6 +28,29 @@ def leaf(p, x,y, scale, angle, color):
     p.restore()
 
 
+@lru_cache(maxsize=4)
+def sprite(name):
+    """Decode the artwork once; rendering never performs image I/O per frame."""
+    image = QImage(str(Path(__file__).parent / "static" / f"catch-light-{name}.png"))
+    if image.isNull():
+        return image
+    # Cache a 2x artwork resolution in the format Qt composites most efficiently.
+    # Full source files remain in the installation for future, larger layouts.
+    width = {"creature": 400, "house": 700, "moth": 400, "flora": 550}[name]
+    return image.scaledToWidth(width, Qt.TransformationMode.SmoothTransformation).convertToFormat(
+        QImage.Format.Format_ARGB32_Premultiplied
+    )
+
+
+def draw_sprite(p, name, rect):
+    image = sprite(name)
+    if image.isNull():
+        return False
+    p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+    p.drawImage(rect, image)
+    return True
+
+
 def creature(p,x,y,state,t):
     p.save()
     p.translate(x,y+math.sin(t*3)*2)
@@ -33,6 +58,9 @@ def creature(p,x,y,state,t):
         p.rotate(16*math.sin(t*7))
     elif state=="riding":
         p.rotate(max(-16,min(16, 8*math.sin(t*6))))
+    if draw_sprite(p, "creature", QRectF(-79, -133, 158, 163)):
+        p.restore()
+        return
     _glow(p,0,-12,78,QColor("#ffd27e"),65)
     leaf(p,-28,3,.48,-64,"#879c67")
     leaf(p,-10,-48,.52,-30,"#ffd994")
@@ -59,6 +87,9 @@ def creature(p,x,y,state,t):
 
 def house(p,x,y,score):
     p.save();p.translate(x,y)
+    if draw_sprite(p, "house", QRectF(-145, -212, 290, 290)):
+        p.restore()
+        return
     _glow(p,0,-30,155,QColor("#ffbe55"),35)
     p.setPen(QPen(QColor("#ddbc80"),2))
     p.setBrush(QColor("#51442f"))
@@ -97,15 +128,20 @@ def paint_light(p,snapshot):
         for x in (180,480):
             leaf(p,x,y,.20,-25,"#789864")
     house(p,s["home"][0]*1600,s["home"][1]*1000,snapshot.get("score",0))
-    for x,y in ((180,880),(1510,900),(1060,895)):
-        leaf(p,x,y,.25,-30,"#698958")
-        leaf(p,x,y,.22,25,"#8ba16a")
+    for x,y,w in ((180,920,220),(1510,925,190),(1030,920,150)):
+        if not draw_sprite(p, "flora", QRectF(x-w/2, y-w*.65, w, w*.67)):
+            leaf(p,x,y,.25,-30,"#698958")
+            leaf(p,x,y,.22,25,"#8ba16a")
     if t>6 and s["state"]!="delivered":
         x,y=s["hazard"][0]*1600,s["hazard"][1]*1000
-        _glow(p,x,y,50,QColor("#c79859"),25)
-        ellipse(p,x-14,y-10,28,20,"#7f633e")
-        leaf(p,x-12,y,.26,-65+15*math.sin(t*15),"#d0b37c")
-        leaf(p,x+12,y,.26,65-15*math.sin(t*15),"#d0b37c")
+        p.save()
+        p.translate(x, y + 3*math.sin(t*5))
+        p.rotate(5*math.sin(t*4))
+        p.scale(1 + .04*math.sin(t*13), 1)
+        if not draw_sprite(p, "moth", QRectF(-70, -48, 140, 96)):
+            _glow(p,0,0,50,QColor("#c79859"),25)
+            ellipse(p,-14,-10,28,20,"#7f633e")
+        p.restore()
     if s["state"]!="delivered":
         creature(p,s["x"]*1600,s["y"]*1000,s["state"],t)
     else:

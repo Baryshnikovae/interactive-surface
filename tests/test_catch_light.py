@@ -43,3 +43,31 @@ def test_catalog_and_ledge():
         assert engine.start_demo("catch_light")["game"]=="catch_light"
     finally:
         engine.close()
+
+
+def test_illustrated_assets_are_cached_and_transparent():
+    from interactive_surface.catch_light_render import sprite
+
+    for name in ("creature", "house", "moth", "flora"):
+        image = sprite(name)
+        assert not image.isNull()
+        assert image.hasAlphaChannel()
+        assert image.pixelColor(0, 0).alpha() == 0
+        assert sprite(name) is image
+
+
+def test_illustrated_assets_available_to_virtual_projector():
+    from fastapi.testclient import TestClient
+    from interactive_surface.controller import Controller
+    from interactive_surface.web import create_app
+
+    controller = Controller()
+    try:
+        with TestClient(create_app(controller=controller, token="test")) as client:
+            for name in ("creature", "house", "moth", "flora"):
+                response = client.get(f"/assets/catch-light-{name}.png")
+                assert response.status_code == 200
+                assert response.headers["content-type"] == "image/png"
+            assert client.get('/assets/catch-light-unknown.png').status_code == 404
+    finally:
+        controller.close()

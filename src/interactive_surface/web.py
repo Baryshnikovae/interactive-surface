@@ -124,6 +124,15 @@ def create_app(lan_url: str | None = None, controller: Controller | None = None,
     def virtual() -> FileResponse:
         return FileResponse(VIRTUAL_PAGE, media_type="text/html")
 
+    @app.get("/assets/catch-light-{name}.png", include_in_schema=False)
+    def catch_light_sprite(name: str) -> FileResponse:
+        if name not in {"creature", "house", "moth", "flora"}:
+            raise HTTPException(404, "Game asset not found")
+        file = PAGE.parent / f"catch-light-{name}.png"
+        if not file.is_file():
+            raise HTTPException(404, "Game asset not installed")
+        return FileResponse(file, media_type="image/png")
+
     @app.get("/assets/createch-director-original.png", include_in_schema=False)
     def createch_portrait_original() -> FileResponse:
         file = PAGE.parent / "createch-director-original.png"
