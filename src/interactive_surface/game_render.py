@@ -54,6 +54,11 @@ def paint_game(p: QPainter, snapshot: dict, quad: list, display_w: int, display_
     p.save()
     p.setTransform(t, False)
     p.setClipRect(QRectF(0, 0, 1600, 1000))
+    if snapshot.get("game") == "catch_light":
+        from .catch_light_render import paint_light
+        paint_light(p, snapshot)
+        p.restore()
+        return
     settings = snapshot.get("settings") or {}
     if settings.get("theme") == "createch":
         from .createch_render import paint_createch

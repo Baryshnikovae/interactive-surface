@@ -22,7 +22,7 @@ GOAL_SIDES = ((180.0, 515.0), (1085.0, 1420.0))
 PALETTE = ("solid", "orbit", "comet")
 MODES = ("manual", "repeat", "sequence")
 THEMES = ("classic", "createch")
-AVAILABLE_GAMES = ("hole",)
+AVAILABLE_GAMES = ("hole", "catch_light")
 
 
 @dataclass
@@ -202,7 +202,7 @@ class HoleRound:
         seen = set()
         for obj in objects:
             try:
-                identity = int(obj["id"])
+                identity = obj["id"]
                 poly = obj.get("corners")
                 if poly is None or len(poly) != 4:
                     continue
@@ -370,7 +370,7 @@ class HoleRound:
             "obstacles": len(self.obstacles),
             "demo_stickers": [
                 [[round(x/W, 5), round(y/H, 5)] for x,y in polygon]
-                for identity, polygon in self.obstacles.items() if self.demo and identity < 0
+                for identity, polygon in self.obstacles.items() if self.demo and str(identity).startswith("-")
             ],
             "demo_sticker_angle": round(getattr(self, "demo_angle", 0.), 1),
             "demo_stage": getattr(self, "demo_stage", ""),
@@ -379,12 +379,13 @@ class HoleRound:
 
 class GameEngine:
     """Owns all gameplay on one 120Hz thread; displays only read/push snapshots."""
-    def __init__(self, objects_provider: Callable[[], list[dict]], publish: Callable[[dict], None], config: dict | None = None, start_worker: bool = True):
+    def __init__(self, objects_provider: Callable[[], list[dict]], publish: Callable[[dict], None], config: dict | None = None, start_worker: bool = True, ledge_provider=None):
         self.lock = threading.RLock()
         self.objects_provider = objects_provider
         self.publish = publish
         self.settings = GameSettings.parse(config or {})
-        self.available_games = {"hole": "Шарики и лунка"}
+        self.available_games = {"hole": "Шарики и лунка", "catch_light": "Поймай свет"}
+        self.ledge_provider = ledge_provider or (lambda: {"enabled": False, "height": .38})
         self.current_game = "hole"
         self.phase = "idle"
         self.demo = False
@@ -413,8 +414,12 @@ class GameEngine:
         if game not in self.available_games:
             raise ValueError("Неизвестная игра")
         self.current_game = game
-        self.round = HoleRound(self.settings, random_seed=(20261106 + self.rounds) if demo else None, demo=demo)
-        if not self.settings.goal_manual and not demo:
+        if game == "catch_light":
+            from .catch_light import CatchLightRound
+            self.round = CatchLightRound(self.settings, self.ledge_provider(), demo=demo)
+        else:
+            self.round = HoleRound(self.settings, random_seed=(20261106 + self.rounds) if demo else None, demo=demo)
+        if game == "hole" and not self.settings.goal_manual and not demo:
             # Keep Createch's actor left of the bottom-right wordmark.
             self.round.randomize_goal(side=0 if self.settings.theme == "createch" else self.rounds % 2)
         self.phase = "playing"
@@ -429,10 +434,17 @@ class GameEngine:
             self._start_locked(game)
             return self.state()
 
-    def preview(self) -> dict:
+    def preview(self, game="hole") -> dict:
         """Render a frozen theme composition without starting a real round."""
         with self.lock:
             self.demo = False
+            if game == "catch_light":
+                self._start_locked(game)
+                self.round.x, self.round.y, self.round.state = 750., 620., "riding"
+                self.phase = "preview"
+                self._snapshot = self._compose()
+                return self.state()
+            self.current_game = "hole"
             self.round = HoleRound(self.settings, random_seed=42)
             if self.settings.theme == "createch":
                 self.round.base_goal_x = 425.
@@ -449,11 +461,11 @@ class GameEngine:
             self._snapshot = self._compose()
             return self.state()
 
-    def start_demo(self) -> dict:
+    def start_demo(self, game="hole") -> dict:
         """Continuously simulate real gameplay with a camera-free auto catcher."""
         with self.lock:
             self.demo = True
-            self._start_locked("hole", demo=True)
+            self._start_locked(game, demo=True)
             return self.state()
 
     def stop(self) -> dict:
@@ -476,6 +488,7 @@ class GameEngine:
             self.settings = new
             if self.round:
                 self.round.settings = new
+            if isinstance(self.round, HoleRound):
                 self.round.goal_radius = 31. if new.theme == "createch" else 45.
                 # The manual position is immediately effective when movement is off.
                 if "goal_x" in updates or "goal_y" in updates or "goal_manual" in updates:
@@ -504,7 +517,7 @@ class GameEngine:
             elif self.phase == "won" and self.round and (self.demo or self.settings.cycle_mode != "manual"):
                 if time.monotonic() - self._complete_at >= 2.7:
                     if self.demo:
-                        next_game = "hole"
+                        next_game = self.current_game
                     elif self.settings.cycle_mode == "sequence":
                         playlist = list(self.settings.playlist)
                         pos = playlist.index(self.current_game) if self.current_game in playlist else -1

@@ -67,7 +67,7 @@ class Controller:
         if game_settings.theme == "createch" and game_settings.ball_radius in (14, 23):
             game_settings.ball_radius = 19
         self.game = GameEngine(lambda: self.input_objects("game"), self.projector.publish_game,
-                               config=game_settings.__dict__)
+                               config=game_settings.__dict__, ledge_provider=lambda: self.ledge.copy())
 
         self.menu_store = Store(self.store.path.with_name("visitor-menu.json"))
         try:
@@ -441,19 +441,19 @@ class Controller:
             self.projector.set_mode("game")
             return result
 
-    def preview_game(self) -> dict:
+    def preview_game(self, game="hole") -> dict:
         # Visual preview is intentionally possible before camera calibration.
         with self.lock:
             self._leave_visitor_round()
-            result = self.game.preview()
+            result = self.game.preview(game)
             self.projector.set_mode("game")
             return result
 
-    def start_demo(self) -> dict:
+    def start_demo(self, game="hole") -> dict:
         # Demo uses synthetic spawning and needs no camera or recognition.
         with self.lock:
             self._leave_visitor_round()
-            result = self.game.start_demo()
+            result = self.game.start_demo(game)
             self.projector.set_mode("game")
             return result
 

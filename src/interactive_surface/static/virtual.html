@@ -1,5 +1,19 @@
 <!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Interactive Surface · Виртуальный проектор</title><style>html,body{margin:0;width:100%;height:100%;background:#eef1ed;font:16px system-ui;color:#152439;overflow:hidden}svg{width:100vw;height:100vh;display:block}canvas{position:absolute;inset:0;width:100vw;height:100vh;display:none}text{font-family:system-ui;font-weight:750}.tip{position:absolute;bottom:10px;right:14px;color:#7a828f;font-size:12px}</style></head><body><svg id="board" viewBox="0 0 1000 1000" preserveAspectRatio="none"></svg><canvas id="game-canvas" aria-label="Игровая проекция"></canvas><div class="tip">Виртуальный проектор · Для тестов · F11 — полный экран браузера</div><script>
-const params=new URLSearchParams(location.search);let token=params.get('token')||sessionStorage.getItem('surfaceKey')||'';if(token)sessionStorage.setItem('surfaceKey',token);history.replaceState({},'',location.pathname);const board=document.getElementById('board');const gameCanvas=document.getElementById('game-canvas');const gtx=gameCanvas.getContext('2d');let gameVisual=null,gameReceived=0;const P=p=>p.map(x=>x*1000).join(',');function draw(s){if(s.mode==='game'){board.style.display='none';gameCanvas.style.display='block';gameVisual=s;gameReceived=performance.now();return}board.style.display='block';gameCanvas.style.display='none';gameVisual=null;if(s.mode==='ledge'){
+const params=new URLSearchParams(location.search);let token=params.get('token')||sessionStorage.getItem('surfaceKey')||'';if(token)sessionStorage.setItem('surfaceKey',token);history.replaceState({},'',location.pathname);const board=document.getElementById('board');const gameCanvas=document.getElementById('game-canvas');const gtx=gameCanvas.getContext('2d');let gameVisual=null,gameReceived=0;const P=p=>p.map(x=>x*1000).join(',');function draw(s){if(s.mode==='game' && s.game?.game==='catch_light'){
+ board.style.display='none';gameCanvas.style.display='block';gameVisual=null;
+ const state=s.game, light=state.light;
+ if(!light)return;
+ gameCanvas.width=innerWidth;gameCanvas.height=innerHeight;
+ const ctx=gtx,map=projectorMap(s.quad,innerWidth,innerHeight);
+ ctx.fillStyle='#000';ctx.fillRect(0,0,innerWidth,innerHeight);
+ const circle=(x,y,r,color)=>{const [px,py]=map(x,y);ctx.fillStyle=color;ctx.beginPath();ctx.arc(px,py,r*Math.min(innerWidth,innerHeight)/1000,0,7);ctx.fill();};
+ const [hx,hy]=map(...light.home);ctx.fillStyle='#d5b076';ctx.fillRect(hx-28,hy-45,56,70);
+ ctx.fillStyle='#ffe2a0';ctx.fillRect(hx-8,hy-23,16,48);
+ circle(light.x,light.y,20,'#ffe7b0');circle(...light.hazard,10,'#d4ad72');
+ ctx.fillStyle='#f5d393';ctx.font='20px system-ui';ctx.textAlign='center';ctx.fillText('Поймай и бережно доставь домой · '+state.score+' / '+state.target,innerWidth/2,40);
+ if(light.ledge?.enabled){const [x1,y1]=map(.08,light.spawn_y),[x2,y2]=map(.32,light.spawn_y);ctx.strokeStyle='#b89a69';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();}
+ return;
+ } if(s.mode==='game'){board.style.display='none';gameCanvas.style.display='block';gameVisual=s;gameReceived=performance.now();return}board.style.display='block';gameCanvas.style.display='none';gameVisual=null;if(s.mode==='ledge'){
  const points=s.ledge_line.map(P).join(' ');
  board.innerHTML='<rect width="1000" height="1000" fill="#000"/><polyline points="'+points+'" stroke="#00eaff" stroke-width="4" fill="none"/>';
  return;
@@ -104,7 +118,7 @@ if(params.has('showcase')){
   const state=await gameResponse.json();
   // A full-bleed, calibration-independent composition for the operator.
   // This affects ONLY the browser preview: hardware still uses the real quad.
-  if(state.phase==='idle'&&state.settings?.theme==='createch'){
+  if(state.game==='hole'&&state.phase==='idle'&&state.settings?.theme==='createch'){
     state.phase='preview';
     state.goal=[.25,.705,31];
     state.balls=[[.43,.28,19,0,0,15],[.57,.47,19,0,0,90],[.37,.39,19,0,0,230]];

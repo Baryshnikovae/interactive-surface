@@ -1,0 +1,143 @@
+"""One-player transport game. Coordinates are physical wall units."""
+from __future__ import annotations
+
+import math
+
+W, H = 1600., 1000.
+RADIUS = 30.
+
+
+class CatchLightRound:
+    def __init__(self, settings, ledge=None, demo=False):
+        self.settings = settings
+        self.ledge = ledge or {"enabled": False, "height": .38}
+        self.demo = demo
+        self.elapsed = 0.
+        self.score = 0
+        self.finished = False
+        self.state = "falling"
+        self.spawn_y = min(450., max(150., self.ledge["height"] * H)) if self.ledge["enabled"] else 270.
+        self.x, self.y = 420., self.spawn_y + 35
+        self.vx, self.vy = 0., 0.
+        self.home = (1270., 770.)
+        self.track = None
+        self.carry_id = None
+        self.previous_track = None
+        self.last_motion_at = 0.
+        self.slide = 0.
+        self.invulnerable = 0.
+        self.wait = 0.
+        self.misses = 0
+
+    def set_obstacles(self, objects):
+        tracks = []
+        for obj in objects:
+            try:
+                if obj.get("eligible") is False:
+                    continue
+                corners = [(float(x)*W, float(y)*H) for x,y in obj["corners"]]
+                if len(corners)!=4 or not all(math.isfinite(v) for p in corners for v in p):
+                    continue
+                # Use the long rectangle edge, ordered left-to-right.
+                edges = sorted(((math.dist(corners[i],corners[(i+1)%4]), corners[i], corners[(i+1)%4])
+                                for i in range(4)), key=lambda a:a[0], reverse=True)
+                _, a, b = min(edges[:2], key=lambda edge:(edge[1][1]+edge[2][1])/2)
+                if a[0]>b[0]:
+                    a,b=b,a
+                if math.dist(a,b)>35:
+                    tracks.append((str(obj["id"]),a,b))
+            except (KeyError,TypeError,ValueError,OverflowError):
+                continue
+        self.track = next((p for p in tracks if p[0]==self.carry_id),None) if self.carry_id else (tracks[0] if tracks else None)
+
+    def platform(self):
+        if not self.demo:
+            return self.track
+        x=420+700*(.5-.5*math.cos(self.elapsed*.3))
+        return ("demo",(x-100,400),(x+100,400))
+
+    def release(self, vx=0., vy=0.):
+        self.state="falling"
+        self.carry_id=None
+        self.previous_track=None
+        self.vx=vx
+        self.vy=vy
+
+    def step(self,dt):
+        if self.finished:
+            return
+        self.elapsed += dt
+        self.invulnerable=max(0.,self.invulnerable-dt)
+        if self.state=="delivered":
+            self.wait-=dt
+            if self.wait<=0:
+                if self.score>=self.settings.target_hits:
+                    self.finished=True
+                else:
+                    self.x,self.y=420.,self.spawn_y+35
+                    self.release()
+            return
+        track=self.platform()
+        if self.state=="riding":
+            if track is None or track[0]!=self.carry_id:
+                self.release(0,30)
+                return
+            _,a,b=track
+            dx,dy=b[0]-a[0],b[1]-a[1]
+            length=math.hypot(dx,dy)
+            speed=0.
+            cx,cy=(a[0]+b[0])/2,(a[1]+b[1])/2
+            if self.previous_track:
+                speed=(cx-self.previous_track[0])/max(self.elapsed-self.last_motion_at,.001)
+            # Update speed only when a new position arrives; no repeated velocity impulses.
+            if self.previous_track is None or math.dist((cx,cy),self.previous_track)>1:
+                self.previous_track=(cx,cy)
+                self.last_motion_at=self.elapsed
+            self.slide += (dy/max(length,1)*190 - max(-350,min(350,speed))*.35)*dt
+            self.slide *= math.exp(-1.7*dt)
+            self.x=cx+self.slide*dx/length
+            self.y=cy+self.slide*dy/length-RADIUS
+            if abs(self.slide)>max(10,length/2-RADIUS*.55):
+                self.release(self.slide*2,35)
+            elif math.dist((self.x,self.y),self.home)<105:
+                self.score+=1
+                self.state="delivered"
+                self.carry_id=None
+                self.wait=1.5
+            elif self.invulnerable==0 and self.elapsed>6 and math.dist((self.x,self.y),self.hazard())<43:
+                self.release(110,40)
+                self.invulnerable=2.
+        else:
+            previous_y=self.y
+            self.vy=min(300.,self.vy+420*dt)
+            self.x+=self.vx*dt
+            self.y+=self.vy*dt
+            self.vx*=math.exp(-.6*dt)
+            if track:
+                _,a,b=track
+                dx=b[0]-a[0]
+                t=(self.x-a[0])/dx if abs(dx)>1 else -1
+                if 0<=t<=1:
+                    top=a[1]+t*(b[1]-a[1])-RADIUS
+                    if previous_y<=top+12 and self.y>=top and self.vy>=0:
+                        self.state="riding"
+                        self.carry_id=track[0]
+                        self.slide=(t-.5)*math.dist(a,b)
+                        self.vx=self.vy=0
+                        self.previous_track=None
+            if self.y>930:
+                self.misses+=1
+                self.x,self.y=420.,self.spawn_y+35
+                self.vx=self.vy=0.
+
+    def hazard(self):
+        return (800+430*math.sin(self.elapsed*.58), 530+95*math.sin(self.elapsed*.93))
+
+    def snapshot(self):
+        hx,hy=self.hazard()
+        return {"light":{"x":self.x/W,"y":self.y/H,"state":self.state,
+                         "slide":self.slide,"elapsed":self.elapsed,"home":[self.home[0]/W,self.home[1]/H],
+                         "hazard":[hx/W,hy/H],"ledge":self.ledge,"spawn_y":self.spawn_y/H,
+                         "misses":self.misses},
+                "score":self.score,"target":self.settings.target_hits,"balls":[],"goal":[.8,.77,45],
+                "culled":self.misses,"spawned":self.score+1,"obstacles":int(self.track is not None),"hits_fx":0}
