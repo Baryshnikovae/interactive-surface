@@ -98,7 +98,15 @@ def create_app(lan_url: str | None = None, controller: Controller | None = None,
 
     @app.get("/recognition-v2", include_in_schema=False)
     def recognition_v2_page():
+        return FileResponse(PAGE.parent / "recognition-simple.html", media_type="text/html")
+
+    @app.get("/recognition-v2-advanced", include_in_schema=False)
+    def recognition_v2_advanced():
         return FileResponse(PAGE.parent / "recognition-v2.html", media_type="text/html")
+
+    @app.get("/recognition-simple.js", include_in_schema=False)
+    def recognition_simple_script():
+        return FileResponse(PAGE.parent / "recognition-simple.js", media_type="text/javascript")
 
     @app.get("/recognition-v2.js", include_in_schema=False)
     def recognition_v2_script():

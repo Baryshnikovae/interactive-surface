@@ -125,3 +125,17 @@ def test_operator_workflow_and_optimistic_revision(tmp_path:Path):
         assert c.profiles.read()["profiles"][p["id"]]["samples"]==[frame["id"]]
     finally:
         c.close()
+
+
+def test_simple_setup_and_advanced_page_are_available(tmp_path):
+    controller = Controller(Store(tmp_path / 'calibration.json'))
+    try:
+        with TestClient(create_app(controller=controller, token='test')) as client:
+            simple = client.get('/recognition-v2')
+            advanced = client.get('/recognition-v2-advanced')
+            script = client.get('/recognition-simple.js')
+            assert simple.status_code == 200 and 'Настройка управления' in simple.text
+            assert advanced.status_code == 200 and 'Распознавание' in advanced.text
+            assert script.status_code == 200 and '/activate' in script.text
+    finally:
+        controller.close()
