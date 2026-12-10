@@ -5,6 +5,10 @@ from datetime import datetime, timezone
 import threading
 import time
 
+
+from .recognition_profiles import Profiles
+from .recognition_runtime import Runtime
+
 from .visitor_menu import VisitorSelection, menu_settings
 
 from .cameras import CameraService, discover as discover_cameras, prefer_camera
@@ -37,9 +41,14 @@ class Controller:
         self.selected_resolution = None
         self.saved = self.store.read()
         self.warning = ""
+        self._geometry_cache = None
         self.recognition = RecognitionService(self.camera, self._recognition_geometry)
         if self.saved.get("recognition"):
             self.recognition.restore(self.saved["recognition"])
+        self.profiles = Profiles(self.store.path.with_name("recognition-v2"), self.saved.get("recognition") or {})
+        self.recognition_v2 = Runtime(self.camera,self.profiles,self.v2_geometry,self.v2_signature,
+                                      lambda: self.projector.mode)
+        self.recognition_preview = None
         try:
             previous_game = self.saved.get("game", {})
             theme = theme_data.get("theme", previous_game.get("theme", "classic"))
@@ -51,7 +60,7 @@ class Controller:
         # the same new size even when nobody opens the web controls.
         if game_settings.theme == "createch" and game_settings.ball_radius in (14, 23):
             game_settings.ball_radius = 19
-        self.game = GameEngine(lambda: self.recognition.state()["objects"], self.projector.publish_game,
+        self.game = GameEngine(lambda: self.input_objects("game"), self.projector.publish_game,
                                config=game_settings.__dict__)
 
         self.menu_store = Store(self.store.path.with_name("visitor-menu.json"))
@@ -87,7 +96,7 @@ class Controller:
         with self.lock:
             if not self.menu["enabled"]:
                 raise ValueError("Включите меню посетителя в настройках")
-            if not self.verified or not self.projector.status()["active"] or not self.camera.status()["ready"] or self.recognition.settings is None or self.colour_pending:
+            if not self.verified or not self.projector.status()["active"] or not self.camera.status()["ready"] or not self.input_ready("menu"):
                 raise ValueError("Подключите устройства и завершите настройку пластинки")
             self.game.stop()
             self.selection = VisitorSelection()
@@ -102,9 +111,7 @@ class Controller:
                     if not self.verified or not self.projector.status()["active"] or not self.camera.status()["ready"]:
                         self.selection = VisitorSelection()
                         continue
-                    state = self.recognition.state()
-                    age = state["camera_latency_ms"]
-                    objects = state["objects"] if age is not None and age < 200 else []
+                    objects = self.input_objects("menu")
                     selected = self.selection.update(self.menu["cards"], objects, self.menu["seconds"])
                     self.projector.publish_menu(self.selection.frame)
                     if selected:
@@ -120,13 +127,45 @@ class Controller:
                     self.visitor_won_at = self.visitor_won_at or now
                     if now-self.visitor_won_at >= 2.7:
                         self._leave_visitor_round()
-                        if self.menu["enabled"] and self.projector.status()["active"] and self.camera.status()["ready"] and self.verified:
+                        if self.menu["enabled"] and self.projector.status()["active"] and self.camera.status()["ready"] and self.verified and self.input_ready("menu"):
                             self.show_menu()
 
     def _recognition_geometry(self):
         from .geometry import homography, WALL
         with self.lock:
-            return {"quad": [p[:] for p in self.camera_quad], "matrix": homography(quad(self.camera_quad), WALL)}
+            key = tuple(tuple(p) for p in self.camera_quad)
+            if self._geometry_cache is None or self._geometry_cache[0] != key:
+                self._geometry_cache = (key, {"quad": [list(p) for p in key],
+                                              "matrix": homography(quad(key),WALL)})
+            return self._geometry_cache[1]
+
+    def v2_geometry(self):
+        value=self._recognition_geometry()
+        return value["quad"],value["matrix"]
+
+    def v2_signature(self):
+        cam=self.camera.status()
+        return {"camera":cam["selected"],"resolution":cam["resolution"],
+                "camera_quad":[p[:] for p in self.camera_quad],
+                "projector_quad":[p[:] for p in self.projector_quad]}
+
+    def input_ready(self,target):
+        ready=self.recognition_v2.readiness(target)
+        if ready is not None:
+            return ready
+        return self.recognition.settings is not None and not self.colour_pending
+
+    def input_objects(self,target):
+        if not self.verified:
+            return []
+        if self.recognition_v2.config(target):
+            return self.recognition_v2.objects(target)
+        state=self.recognition.state()
+        age=state["camera_latency_ms"]
+        if age is None or age>100:
+            return []
+        return [o for o in state["objects"] if o["last_seen_age_ms"]+age<=100
+                and (target!="menu" or o["state"]=="tracked")]
 
     def devices(self) -> dict:
         screens = self.projector.screens()
@@ -362,8 +401,8 @@ class Controller:
             self._leave_visitor_round()
             if not self.verified or not self.projector.status()["active"] or not self.camera.status()["ready"]:
                 raise ValueError("Сначала завершите пространственную калибровку и включите проектор")
-            if self.recognition.settings is None or self.colour_pending:
-                raise ValueError("Сначала сохраните настройку пластинки")
+            if not self.input_ready("game"):
+                raise ValueError("Примените профиль распознавания для этой установки")
             result = self.game.start(game)
             self.projector.set_mode("game")
             return result
@@ -425,7 +464,7 @@ class Controller:
             "saved_devices": {key: self.saved[key] for key in ("camera_id", "camera_resolution", "screen_id", "display", "windowed") if key in self.saved},
             "colour_pending":self.colour_pending,
             "saved_simulation":self.saved.get("simulation",False),
-            "recognition": self.recognition.state(),
+            "recognition": {**self.recognition.state(),"configured":self.input_ready("game")},
             "game": self.game.state(),
         }
 
@@ -433,6 +472,7 @@ class Controller:
         self.menu_stop.set()
         self.menu_thread.join(timeout=2)
         self.game.close()
+        self.recognition_v2.close()
         self.recognition.close()
         self.camera.close()
         self.projector.close()

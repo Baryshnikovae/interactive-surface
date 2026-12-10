@@ -258,11 +258,12 @@ def _align_endpoints(reference: dict, obs: dict):
 
 class StableTracker:
     """Low-cost nearest-endpoint association with occlusion grace and movement hysteresis."""
-    def __init__(self, hold_seconds=.36, retire_seconds=.9):
+    def __init__(self, hold_seconds=.36, retire_seconds=.9, association_distance=.19):
         self.tracks: dict[int, dict] = {}
         self.next_id = 1
         self.hold_seconds = hold_seconds
         self.retire_seconds = retire_seconds
+        self.association_distance = association_distance
 
     def update(self, observations: list[dict], timestamp: float) -> list[dict]:
         unmatched = set(range(len(observations)))
@@ -273,7 +274,16 @@ class StableTracker:
             for j, observation in enumerate(observations):
                 p, q = _align_endpoints(track, observation)
                 distance = float(np.linalg.norm(p.mean(axis=0)-q.mean(axis=0)))
-                if distance < .19:
+                if observation.get("partial",False):
+                    old_axis=p[1]-p[0]
+                    direction=q[1]-q[0]
+                    span=np.linalg.norm(old_axis)
+                    alignment=abs(float(np.dot(old_axis,direction)))/max(span*np.linalg.norm(direction),1e-8)
+                    offset=q.mean(axis=0)-p.mean(axis=0)
+                    perpendicular=abs(float(old_axis[0]*offset[1]-old_axis[1]*offset[0]))/max(span,1e-8)
+                    if alignment<.88 or perpendicular>.015 or distance>span*.55+.025:
+                        continue
+                if distance < self.association_distance:
                     length_ratio = min(np.linalg.norm(p[1]-p[0]), np.linalg.norm(q[1]-q[0])) / max(np.linalg.norm(p[1]-p[0]), np.linalg.norm(q[1]-q[0]), 1e-5)
                     cost = distance + .045 * (1-length_ratio)
                     pairs.append((cost, tid, j, q, distance, length_ratio))
@@ -284,6 +294,8 @@ class StableTracker:
             used_ids.add(tid)
             unmatched.remove(j)
             t = self.tracks[tid]
+            observation = observations[j]
+            elapsed = max(.001, timestamp-t["seen"])
             # A hand often truncates a strip. Hold its geometry until enough of it is visible.
             new_half_width = observation.get("half_width")
             old_half_width = t.get("half_width")
@@ -292,7 +304,7 @@ class StableTracker:
                 width_ratio = min(new_half_width, old_half_width) / max(new_half_width, old_half_width, 1e-7)
             # Partial hand coverage can truncate either length or width.
             # Prefer the last reliable full rectangle over a suddenly shrinking one.
-            occluded = length_ratio < .75 or width_ratio < .70
+            occluded = observation.get("partial",False) or length_ratio < .75 or width_ratio < .70
             if occluded and observation.get("elongation",1.) >= 2.5 and length_ratio >= .30:
                 old=np.array([t["a"],t["b"]],dtype=float)
                 edge=old[1]-old[0]; observed=q[1]-q[0]
@@ -304,11 +316,14 @@ class StableTracker:
                     direction=np.array([math.cos(angle),math.sin(angle)]) * np.linalg.norm(edge)*.5
                     t["a"],t["b"]=(center-direction).tolist(),(center+direction).tolist()
             if not occluded:
+                t["last_full"] = timestamp
+                t["confidence"] = observation.get("confidence", 1.)
+                t["elongation"] = observation.get("elongation", 1.)
                 old = np.array([t["a"], t["b"]], dtype=float)
                 error = float(np.linalg.norm(q-old, axis=1).max())
                 if error > .0016:
                     moving = error > .007 or t.get("moving", False) and error > .003
-                    alpha = .70 if moving else .26
+                    alpha = 1-math.exp(-elapsed / (.026 if moving else .105))
                     updated = old + alpha * (q-old)
                     t["a"], t["b"] = updated.tolist()
                     t["moving"] = moving
@@ -324,6 +339,8 @@ class StableTracker:
         for j in sorted(unmatched):
             observation = observations[j]
             q = np.array([observation["a"], observation["b"]])
+            if observation.get("partial",False):
+                continue
             center = q.mean(axis=0)
             fragment_of_existing = False
             for previous in self.tracks.values():
@@ -342,7 +359,9 @@ class StableTracker:
             self.next_id += 1
             self.tracks[tid] = {"id": tid, "a": observation["a"], "b": observation["b"],
                                 "half_width": observation.get("half_width"),
-                                "seen": timestamp, "created": timestamp, "moving": False, "occluded": False}
+                                "seen": timestamp, "last_full": timestamp, "created": timestamp, "moving": False,
+                                "confidence": observation.get("confidence", 1.), "elongation": observation.get("elongation", 1.),
+                                "occluded": False}
         for tid in list(self.tracks):
             if timestamp - self.tracks[tid]["seen"] > self.retire_seconds:
                 del self.tracks[tid]

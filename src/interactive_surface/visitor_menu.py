@@ -33,23 +33,27 @@ class VisitorSelection:
     def __init__(self):
         self.target = None
         self.since = 0.
+        self.last_observation = None
         self.frame = {"cards": []}
 
     def update(self, cards, objects, seconds):
         width = .80 / len(cards)
         boxes = [[.10 + i*width, .37, width-.02, .27] for i in range(len(cards))]
-        hits = set()
+        hits = {}
         for obj in objects:
             if obj.get("state") != "tracked" or len(obj.get("corners", ())) != 4:
                 continue
-            x, y = (sum(point[axis] for point in obj["corners"]) / 4 for axis in (0, 1))
+            x, y = obj.get("selector") or [sum(point[axis] for point in obj["corners"]) / 4 for axis in (0, 1)]
             for i, (left, top, w, h) in enumerate(boxes):
                 if left <= x <= left+w and top <= y <= top+h:
-                    hits.add((i, obj["id"]))
+                    hits[(i,obj["id"],obj.get("config_revision"))] = obj.get("captured_at")
         current = next(iter(hits)) if len(hits) == 1 else None
-        now = monotonic()
-        if current != self.target:
+        observation=hits.get(current) if current else None
+        now = observation if observation is not None else monotonic()
+        if (current != self.target or (observation is not None and self.last_observation is not None
+                                      and observation-self.last_observation>.10)):
             self.target, self.since = current, now
+        self.last_observation = observation
         progress = min(1., (now-self.since)/seconds) if current else 0.
         self.frame = {"cards": [{**card, "box": box} for card, box in zip(cards, boxes)],
                       "selected": current[0] if current else None, "progress": progress}
