@@ -64,6 +64,10 @@ def test_spawn_and_ledge_clearance():
     from interactive_surface.catch_light import CatchLightRound
     from interactive_surface.game import GameSettings
     game=CatchLightRound(GameSettings(),{'enabled':True,'height':.5,'slope':.1,'thickness':.06})
+    assert game.state == "entering" and game.x < 0
+    for _ in range(310):
+        game.step(1/120)
+    assert game.state == "falling"
     bottom=(.5+.1*(game.x/1600-.5)+.06)*1000
     assert game.y-133 >= bottom
     game.y=bottom+20

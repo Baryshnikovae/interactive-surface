@@ -41,6 +41,12 @@ class GameSettings:
     spawn_interval: float = 0.42
     max_balls: int = 65
     playlist: tuple[str, ...] = ("hole",)
+    light_home_x: float = .79
+    light_home_y: float = .77
+    light_path_end: float = .26
+    light_hazard_x: float = .50
+    light_hazard_y: float = .53
+    light_brightness: float = 1.35
 
     @classmethod
     def parse(cls, data: dict) -> "GameSettings":
@@ -73,6 +79,10 @@ class GameSettings:
                 raise ValueError("Режим размещения лунки должен быть логическим")
             elif key == "max_balls" and (type(value) is not int or not 10 <= value <= 100):
                 raise ValueError("Ограничение шариков должно быть от 10 до 100")
+            elif key.startswith("light_"):
+                lo, hi = {"light_home_x":(.12,.88),"light_home_y":(.30,.90),"light_path_end":(.12,.55),"light_hazard_x":(.28,.72),"light_hazard_y":(.20,.80),"light_brightness":(1.,1.8)}[key]
+                if type(value) not in (int,float) or not math.isfinite(value) or not lo <= value <= hi:
+                    raise ValueError("Положение элемента или яркость вне диапазона")
             elif key == "playlist":
                 if not isinstance(value, (list, tuple)) or not value or any(x not in AVAILABLE_GAMES for x in value):
                     raise ValueError("Список игр содержит неизвестную игру")
@@ -488,6 +498,8 @@ class GameEngine:
             self.settings = new
             if self.round:
                 self.round.settings = new
+                if self.current_game == "catch_light":
+                    self.round.update_layout()
             if isinstance(self.round, HoleRound):
                 self.round.goal_radius = 31. if new.theme == "createch" else 45.
                 # The manual position is immediately effective when movement is off.

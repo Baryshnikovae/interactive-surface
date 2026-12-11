@@ -22,6 +22,10 @@ class CatchLightRound:
         self.x, self.y = 420., self.spawn_y + self.spawn_offset
         self.vx, self.vy = 0., 0.
         self.home = (1270., 770.)
+        self.entry_time = 0.
+        self.update_layout()
+        if self.ledge["enabled"]:
+            self.begin_entry()
         self.track = None
         self.carry_id = None
         self.previous_track = None
@@ -31,6 +35,28 @@ class CatchLightRound:
         self.pickup_cooldown = 0.
         self.wait = 0.
         self.misses = 0
+
+    def update_layout(self):
+        self.home = (self.settings.light_home_x*W, self.settings.light_home_y*H)
+
+    def ledge_top(self, x):
+        return (self.ledge["height"]+self.ledge.get("slope",0.)*(x/W-.5))*H
+
+    def begin_entry(self):
+        self.state = "entering"
+        self.entry_time = 0.
+        self.x = -100.
+        self.y = self.ledge_top(0)-RADIUS
+        self.carry_id = None
+        self.previous_track = None
+        self.vx = self.vy = 0.
+
+    def respawn(self):
+        if self.ledge["enabled"]:
+            self.begin_entry()
+        else:
+            self.x,self.y=420.,self.spawn_y+self.spawn_offset
+            self.release()
 
     def set_obstacles(self, objects):
         tracks = []
@@ -72,14 +98,31 @@ class CatchLightRound:
         self.elapsed += dt
         self.invulnerable=max(0.,self.invulnerable-dt)
         self.pickup_cooldown=max(0.,self.pickup_cooldown-dt)
+        if self.state=="entering":
+            self.entry_time += dt
+            end = self.settings.light_path_end*W
+            t = min(1., self.entry_time/2.0)
+            self.x = -100.+(end+100.)*t
+            self.y = self.ledge_top(self.x)-RADIUS-65*abs(math.sin(t*math.pi*3))
+            if t >= 1.:
+                self.state = "crossing"
+                self.entry_time = 0.
+            return
+        if self.state=="crossing":
+            self.entry_time += dt
+            t = min(1.,self.entry_time/.55)
+            self.x = self.settings.light_path_end*W+45*t
+            self.y = self.ledge_top(self.x)-RADIUS+(self.ledge.get("thickness",0.)*H+175)*t
+            if t >= 1.:
+                self.release(35.,80.)
+            return
         if self.state=="delivered":
             self.wait-=dt
             if self.wait<=0:
                 if self.score>=self.settings.target_hits:
                     self.finished=True
                 else:
-                    self.x,self.y=420.,self.spawn_y+self.spawn_offset
-                    self.release()
+                    self.respawn()
             return
         track=self.platform()
         if self.state=="riding":
@@ -133,10 +176,9 @@ class CatchLightRound:
                         self.previous_track=None
             if self.y>930:
                 self.misses+=1
-                self.x,self.y=420.,self.spawn_y+self.spawn_offset
-                self.vx=self.vy=0.
+                self.respawn()
 
-        if self.ledge["enabled"] and self.state != "delivered":
+        if self.ledge["enabled"] and self.state not in ("delivered","entering","crossing"):
             bottom=(self.ledge["height"] + self.ledge.get("slope",0.)*(self.x/W-.5)
                     + self.ledge.get("thickness",0.))*H
             minimum=bottom+133.
@@ -147,13 +189,14 @@ class CatchLightRound:
                 self.vy=max(0.,self.vy)
 
     def hazard(self):
-        return (800+430*math.sin(self.elapsed*.58), 530+95*math.sin(self.elapsed*.93))
+        return (self.settings.light_hazard_x*W+400*math.sin(self.elapsed*.58), self.settings.light_hazard_y*H+95*math.sin(self.elapsed*.93))
 
     def snapshot(self):
         hx,hy=self.hazard()
         return {"light":{"x":self.x/W,"y":self.y/H,"state":self.state,
                          "slide":self.slide,"elapsed":self.elapsed,"home":[self.home[0]/W,self.home[1]/H],
                          "hazard":[hx/W,hy/H],"ledge":self.ledge,"spawn_y":self.spawn_y/H,
+                         "path_end":self.settings.light_path_end,"brightness":self.settings.light_brightness,
                          "misses":self.misses},
                 "score":self.score,"target":self.settings.target_hits,"balls":[],"goal":[.8,.77,45],
                 "culled":self.misses,"spawned":self.score+1,"obstacles":int(self.track is not None),"hits_fx":0}

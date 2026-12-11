@@ -42,8 +42,21 @@ def sprite(name):
     )
 
 
+@lru_cache(maxsize=32)
+def bright_sprite(name, gain):
+    image = sprite(name).convertToFormat(QImage.Format.Format_RGBA8888)
+    if image.isNull() or gain == 1:
+        return image
+    # Preserve alpha; lift the RGB channels only, once per brightness setting.
+    import numpy as np
+    pixels = np.frombuffer(image.bits(), dtype=np.uint8).reshape(image.height(), image.bytesPerLine())
+    rgba = pixels[:, :image.width()*4].reshape(image.height(), image.width(), 4)
+    rgba[:,:,:3] = np.minimum(255, rgba[:,:,:3].astype(np.float32)*gain).astype(np.uint8)
+    return image.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+
+
 def draw_sprite(p, name, rect):
-    image = sprite(name)
+    image = bright_sprite(name, round(getattr(p,"_light_gain",1.35),1))
     if image.isNull():
         return False
     p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
@@ -114,6 +127,7 @@ def paint_light(p,snapshot):
     if not s:
         return
     t=s["elapsed"]
+    p._light_gain=s.get("brightness",1.35)
     p.fillRect(QRectF(0,0,1600,1000),QColor("#000000"))
     for i in range(22):
         x=(i*173+91)%1550+25
@@ -125,8 +139,9 @@ def paint_light(p,snapshot):
         ledge=s["ledge"]
         y=lambda x: (ledge["height"] + ledge.get("slope",0.)*(x/1600-.5))*1000
         p.setPen(QPen(QColor("#9a7951"),5,Qt.PenStyle.SolidLine,Qt.PenCapStyle.RoundCap))
-        p.drawLine(QPointF(130,y(130)),QPointF(510,y(510)))
-        for x in (180,480):
+        end=s.get("path_end",.26)*1600
+        p.drawLine(QPointF(0,y(0)),QPointF(end,y(end)))
+        for x in (end*.25,end*.85):
             leaf(p,x,y(x),.20,-25,"#789864")
     house(p,s["home"][0]*1600,s["home"][1]*1000,snapshot.get("score",0))
     for x,y,w in ((180,920,220),(1510,925,190),(1030,920,150)):
@@ -143,14 +158,21 @@ def paint_light(p,snapshot):
             _glow(p,0,0,50,QColor("#c79859"),25)
             ellipse(p,-14,-10,28,20,"#7f633e")
         p.restore()
+    hx,hy=s["home"][0]*1600,s["home"][1]*1000
+    count=snapshot.get("score",0)
+    for i in range(min(count,12)):
+        p.save(); p.translate(hx-84+(i%4)*56,hy-70-(i//4)*47); p.scale(.31,.31)
+        creature(p,0,0,"happy",0.); p.restore()
+    if count>12:
+        p.setPen(QColor("#fff2bd")); p.setFont(QFont("Sans Serif",20)); p.drawText(QPointF(hx+65,hy-15),str(count))
     if s["state"]!="delivered":
+        p.save()
+        if s["state"]=="crossing" and s["ledge"].get("enabled"):
+            from PySide6.QtGui import QPolygonF
+            l=s["ledge"]; y=l["height"]*1000; slope=l.get("slope",0.)*1000; thick=l.get("thickness",0.)*1000
+            clip=QPainterPath(); clip.addRect(QRectF(0,0,1600,1000)); band=QPainterPath(); band.addPolygon(QPolygonF([QPointF(0,y-slope/2),QPointF(1600,y+slope/2),QPointF(1600,y+slope/2+thick),QPointF(0,y-slope/2+thick)])); p.setClipPath(clip.subtracted(band))
         creature(p,s["x"]*1600,s["y"]*1000,s["state"],t)
-    else:
-        creature(p,s["home"][0]*1600-80,s["home"][1]*1000,"happy",t)
-    p.setPen(QColor("#f5d393"))
-    p.setFont(QFont("Sans Serif",25))
-    p.drawText(QRectF(80,45,1440,60),Qt.AlignmentFlag.AlignCenter,
-               "Поймай и бережно доставь домой  ·  "+str(snapshot.get("score",0))+" / "+str(snapshot.get("target",5)))
+        p.restore()
     if snapshot.get("phase")=="won":
         p.setFont(QFont("Sans Serif",38,QFont.Weight.Bold))
         p.drawText(QRectF(300,820,1000,90),Qt.AlignmentFlag.AlignCenter,"Все дома!")
