@@ -11,7 +11,8 @@ from .geometry import transform
 from .recognition import StableTracker
 
 MODES = ("colour", "shape", "hybrid", "hand")
-PLATE_GRACE_SECONDS = .20
+PLATE_GRACE_SECONDS = .30
+PLATE_PARTIAL_SECONDS = .65
 
 LIMITS = {"min_length": .028, "max_length": .35, "min_width": .008,
           "max_width": .16, "min_area": .00025, "max_area": .046,
@@ -205,6 +206,8 @@ def detect_plate(frame, profile, geometry, *, diagnostic=False, background=None)
             partial = reason in ("Слишком маленький объект","Недостаточно опоры по сторонам") and not edge_proposal and ratio>=2 and filled>=.65 and length>=.013 and (mode!="shape" or bool(footprint))
             if reason and not partial:
                 continue
+            if footprint and not partial and (length < footprint[0]*.90 or thickness < footprint[1]*.85):
+                partial = True
             a,b = center-axis*length/2,center+axis*length/2
             candidates.append({"a":a.tolist(),"b":b.tolist(),"center":center.tolist(),
                                "half_width":thickness/2,"elongation":ratio,
@@ -229,7 +232,9 @@ class PlateTracker:
         output = []
         if self.single:
             track = self.tracker.tracks.get(self.primary)
-            if track and stamp-track["last_full"] <= PLATE_GRACE_SECONDS:
+            if track and (stamp-track["last_full"] <= PLATE_GRACE_SECONDS or
+                          track.get("occluded") and stamp-track["seen"] <= PLATE_GRACE_SECONDS
+                          and stamp-track["last_full"] <= PLATE_PARTIAL_SECONDS):
                 # Match within the existing track. A separate candidate cannot take over.
                 center = np.mean([track["a"], track["b"]], axis=0)
                 span = np.linalg.norm(np.subtract(track["a"], track["b"]))
@@ -258,7 +263,7 @@ class PlateTracker:
                 self.confirmations[ident]=0
             full = self.confirmations.get(ident,0)>=2
             state = ("candidate" if not full else "tracked" if obj["state"]=="tracked" and observed
-                     else "partially_occluded" if full_age<=PLATE_GRACE_SECONDS and observed
+                     else "partially_occluded" if full_age<=PLATE_PARTIAL_SECONDS and observed
                      else "held" if full_age<=PLATE_GRACE_SECONDS else "lost")
             points = np.asarray(obj["corners"])/geometry.scale
             axis = np.subtract(obj["b"],obj["a"])

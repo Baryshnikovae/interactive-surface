@@ -314,6 +314,12 @@ class StableTracker:
                 if abs(delta)<math.radians(28):
                     angle=old_angle+delta*.45
                     center=old.mean(axis=0)
+                    # Visible fragments locate the plate across its short axis;
+                    # along the long axis the hidden edge is ambiguous.
+                    if self.rigid:
+                        normal=np.array([-math.sin(angle),math.cos(angle)])
+                        shift=float(np.dot(q.mean(axis=0)-center,normal))
+                        center=center+normal*np.clip(shift,-.012,.012)*.5
                     direction=np.array([math.cos(angle),math.sin(angle)]) * np.linalg.norm(edge)*.5
                     t["a"],t["b"]=(center-direction).tolist(),(center+direction).tolist()
             if not occluded:

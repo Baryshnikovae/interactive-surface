@@ -109,7 +109,7 @@ async function alignmentTick(){
  if(!alignmentTimer)return;
  try {await api('alignment/frame',{});} catch(e){clearInterval(alignmentTimer);alignmentTimer=null;error(e);}
 }
-$('align-start').onclick=async()=>{try{clearTimeout(ledgeTimer);await saveLedge();await api('alignment/start',{});$('align-start').classList.add('hidden');$('align-stop').classList.remove('hidden');alignmentTimer=setInterval(alignmentTick,150);alignmentTick();}catch(e){error(e)}};
+$('align-start').onclick=async()=>{try{clearTimeout(ledgeTimer);await saveLedge();await api('alignment/start',{});$('align-start').classList.add('hidden');$('align-stop').classList.remove('hidden');alignmentTimer=setInterval(alignmentTick,80);alignmentTick();}catch(e){error(e)}};
 window.addEventListener('pagehide',()=>{
  if(alignmentTimer && token) fetch('/api/alignment/stop',{method:'POST',keepalive:true,headers:{'X-Control-Token':token}}).catch(()=>{});
 });

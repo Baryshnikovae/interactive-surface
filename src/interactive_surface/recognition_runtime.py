@@ -13,7 +13,7 @@ import numpy as np
 
 from .geometry import transform
 from .recognition_profiles import for_condition
-from .recognition_v2 import PLATE_GRACE_SECONDS, Geometry, PlateTracker, detect_plate, rectangle
+from .recognition_v2 import PLATE_GRACE_SECONDS, PLATE_PARTIAL_SECONDS, Geometry, PlateTracker, detect_plate, rectangle
 
 
 def jpeg(frame):
@@ -200,7 +200,7 @@ class Runtime:
         for kind in ("plate","hand"):
             snapshot=self.snapshots.get(kind)
             if (not snapshot or snapshot["signature"]!=signature or snapshot["target"]!=target or
-                    profiles.get(snapshot["profile_id"])!=snapshot["config_revision"] or now-snapshot["captured_at"]>.10):
+                    profiles.get(snapshot["profile_id"])!=snapshot["config_revision"] or now-snapshot["captured_at"]>.20):
                 continue
             if kind=="hand" and plate_recent:
                 continue
@@ -209,7 +209,7 @@ class Runtime:
                                  and o["state"]!="candidate" for o in snapshot["objects"])
             valid=[{**o,"frame_id":snapshot["frame_id"],"config_revision":snapshot["config_revision"],
                     "captured_at":snapshot["captured_at"]} for o in snapshot["objects"]
-                   if o["eligible"] and (o["state"] not in ("held","partially_occluded") or now-o["last_full_at"]<=PLATE_GRACE_SECONDS) and now-o["last_observed_at"]<=(PLATE_GRACE_SECONDS if kind=="plate" else .10) and (target!="menu" or o["state"]=="tracked")]
+                   if o["eligible"] and (o["state"] not in ("held","partially_occluded") or now-o["last_full_at"]<=(PLATE_PARTIAL_SECONDS if o["state"]=="partially_occluded" else PLATE_GRACE_SECONDS)) and now-o["last_observed_at"]<=(PLATE_GRACE_SECONDS if kind=="plate" else .10) and (target!="menu" or o["state"]=="tracked")]
             if valid:
                 result.extend(valid)
                 if kind=="plate":  # Prefer the designated physical object.
