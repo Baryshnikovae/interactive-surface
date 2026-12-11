@@ -26,6 +26,7 @@ class CatchLightRound:
         self.last_motion_at = 0.
         self.slide = 0.
         self.invulnerable = 0.
+        self.pickup_cooldown = 0.
         self.wait = 0.
         self.misses = 0
 
@@ -68,6 +69,7 @@ class CatchLightRound:
             return
         self.elapsed += dt
         self.invulnerable=max(0.,self.invulnerable-dt)
+        self.pickup_cooldown=max(0.,self.pickup_cooldown-dt)
         if self.state=="delivered":
             self.wait-=dt
             if self.wait<=0:
@@ -105,7 +107,9 @@ class CatchLightRound:
                 self.carry_id=None
                 self.wait=1.5
             elif self.invulnerable==0 and self.elapsed>6 and math.dist((self.x,self.y),self.hazard())<43:
-                self.release(110,40)
+                direction = 1 if self.x >= self.hazard()[0] else -1
+                self.release(direction * 150, -120)
+                self.pickup_cooldown = .45
                 self.invulnerable=2.
         else:
             previous_y=self.y
@@ -113,7 +117,7 @@ class CatchLightRound:
             self.x+=self.vx*dt
             self.y+=self.vy*dt
             self.vx*=math.exp(-.6*dt)
-            if track:
+            if track and self.pickup_cooldown <= 0:
                 _,a,b=track
                 dx=b[0]-a[0]
                 t=(self.x-a[0])/dx if abs(dx)>1 else -1

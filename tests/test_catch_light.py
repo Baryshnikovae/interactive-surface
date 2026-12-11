@@ -71,3 +71,20 @@ def test_illustrated_assets_available_to_virtual_projector():
             assert client.get('/assets/catch-light-unknown.png').status_code == 404
     finally:
         controller.close()
+
+
+def test_hazard_knocks_character_off_without_immediate_recapture():
+    game = CatchLightRound(GameSettings())
+    game.elapsed = 8
+    x, y = game.hazard()
+    game.x, game.y = x, y
+    game.state = 'riding'
+    game.carry_id = 'p'
+    game.set_obstacles([plate(y=y+40, x=x, ident='p')])
+    game.step(1/120)
+    assert game.state == 'falling'
+    for _ in range(25):
+        game.set_obstacles([plate(y=y+40, x=x, ident='p')])
+        game.step(1/120)
+        assert game.state == 'falling'
+    assert game.invulnerable > 0
