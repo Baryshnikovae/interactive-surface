@@ -31,6 +31,12 @@
 <div class="actions"><button class="btn alt" id="ledge-preview">Показать линию</button><button class="btn alt hidden" id="ledge-close">Убрать линию</button></div>
 <label for="ledge-height">Положение сверху: <span id="ledge-value">50%</span></label>
 <input id="ledge-height" type="range" min="0" max="1000" step="1" value="500" style="width:100%">
+<label>Наклон <input id="ledge-slope" type="range" min="-400" max="400" value="0" step="1" style="width:100%"></label>
+<label>Толщина выступа <input id="ledge-thickness" type="range" min="0" max="300" value="0" step="1" style="width:100%"></label>
+<h3>Совмещение пластинки</h3><p>Покажите контур на стене и совместите его с пластинкой. Проверяйте в нескольких местах.</p>
+<div class="actions"><button class="btn alt" id="align-start">Показать контур</button><button class="btn alt hidden" id="align-stop">Убрать контур</button></div>
+<label>Сдвиг влево / вправо <input id="align-x" type="range" min="-250" max="250" value="0" step="1" style="width:100%"></label>
+<label>Сдвиг вверх / вниз <input id="align-y" type="range" min="-250" max="250" value="0" step="1" style="width:100%"></label>
 <div class="actions"><button class="btn alt" id="ledge-up">↑ Выше</button><button class="btn alt" id="ledge-down">↓ Ниже</button></div>
 <p class="small" id="ledge-status">Высота задаётся относительно игровой области.</p>
 <div class="actions"><a class="btn" href="/recognition-v2" style="text-decoration:none;display:inline-flex;align-items:center">Настроить распознавание →</a><a class="btn alt" href="/tracking" style="text-decoration:none;display:inline-flex;align-items:center">Просмотр объектов ◩</a><a class="btn hidden" id="ready-games" href="/games" style="text-decoration:none;display:inline-flex;align-items:center">Управление играми →</a><button class="btn alt" data-back="0">Вернуться к оборудованию</button><button class="btn ghost" id="reset">Сбросить калибровку</button></div></section>
@@ -78,13 +84,14 @@ function syncLedge(next) {
  if(ledgeDirty||!next.ledge)return;
  $('ledge-enabled').checked=next.ledge.enabled;
  $('ledge-height').value=Math.round(next.ledge.height*1000);
+ for(const [id,key] of [['ledge-slope','slope'],['ledge-thickness','thickness'],['align-x','offset_x'],['align-y','offset_y']])$(id).value=Math.round((next.ledge[key]||0)*1000);
  drawLedge();
 }
 async function saveLedge() {
- const payload={enabled:$('ledge-enabled').checked,height:Number($('ledge-height').value)/1000};
+ const payload={enabled:$('ledge-enabled').checked,height:Number($('ledge-height').value)/1000,slope:Number($('ledge-slope').value)/1000,thickness:Number($('ledge-thickness').value)/1000,offset_x:Number($('align-x').value)/1000,offset_y:Number($('align-y').value)/1000};
  ledgeQueue=ledgeQueue.catch(()=>{}).then(()=>api('ledge',payload));
  await ledgeQueue;
- if(payload.height===Number($('ledge-height').value)/1000&&payload.enabled===$('ledge-enabled').checked)ledgeDirty=false;
+ if(JSON.stringify(payload)===JSON.stringify({enabled:$('ledge-enabled').checked,height:Number($('ledge-height').value)/1000,slope:Number($('ledge-slope').value)/1000,thickness:Number($('ledge-thickness').value)/1000,offset_x:Number($('align-x').value)/1000,offset_y:Number($('align-y').value)/1000}))ledgeDirty=false;
  $('ledge-status').textContent='Настройка сохранена';
 }
 function queueLedge() {
@@ -93,9 +100,20 @@ function queueLedge() {
 }
 $('ledge-enabled').onchange=queueLedge;
 $('ledge-height').oninput=queueLedge;
+for(const id of ['ledge-slope','ledge-thickness','align-x','align-y'])$(id).oninput=queueLedge;
 for(const [id,delta] of [['ledge-up',-1],['ledge-down',1]])$(id).onclick=()=>{
  $('ledge-height').value=Math.max(0,Math.min(1000,Number($('ledge-height').value)+delta));queueLedge();
 };
+let alignmentTimer=null;
+async function alignmentTick(){
+ if(!alignmentTimer)return;
+ try {await api('alignment/frame',{});} catch(e){clearInterval(alignmentTimer);alignmentTimer=null;error(e);}
+}
+$('align-start').onclick=async()=>{try{clearTimeout(ledgeTimer);await saveLedge();await api('alignment/start',{});$('align-start').classList.add('hidden');$('align-stop').classList.remove('hidden');alignmentTimer=setInterval(alignmentTick,150);alignmentTick();}catch(e){error(e)}};
+window.addEventListener('pagehide',()=>{
+ if(alignmentTimer && token) fetch('/api/alignment/stop',{method:'POST',keepalive:true,headers:{'X-Control-Token':token}}).catch(()=>{});
+});
+$('align-stop').onclick=async()=>{clearInterval(alignmentTimer);alignmentTimer=null;try{clearTimeout(ledgeTimer);await saveLedge();await api('alignment/stop',{});$('align-stop').classList.add('hidden');$('align-start').classList.remove('hidden');}catch(e){error(e)}};
 $('ledge-preview').onclick=async()=>{try{
  clearTimeout(ledgeTimer);await saveLedge();await api('ledge/preview',{enabled:true});
  $('ledge-preview').classList.add('hidden');$('ledge-close').classList.remove('hidden');

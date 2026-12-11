@@ -41,6 +41,7 @@ class ProjectorService:
         self.display = None
         self.active_point = None
         self.ledge_height = .5
+        self.ledge_geometry = {"height":.5,"slope":0.,"thickness":0.}
 
     def screens(self):
         return discover()
@@ -91,7 +92,7 @@ class ProjectorService:
             self.virtual = False
             self.error = ""
             self._send({"action":"quad","points":self.quad})
-            self._send({"action":"ledge","height":self.ledge_height})
+            self._send({"action":"ledge",**self.ledge_geometry})
             self._send({"action":"mode","mode":self.mode})
             self._send({"action":"background","background":self.background})
             return self.status()
@@ -105,16 +106,21 @@ class ProjectorService:
                 self.error = "Проекционное окно отключилось"
 
     def set_mode(self, mode: str):
-        if mode not in ("identify","calibrate","verify","ready","background","game","menu","ledge"):
+        if mode not in ("identify","calibrate","verify","ready","background","game","menu","ledge","alignment"):
             raise ValueError("Неизвестный режим проекции")
         with self.lock:
             self.mode=mode
             self._send({"action":"mode","mode":mode})
 
-    def set_ledge_preview(self, height):
+    def set_ledge_preview(self, geometry):
         with self.lock:
-            self.ledge_height = height
-            self._send({"action": "ledge", "height": height})
+            self.ledge_geometry = dict(geometry) if isinstance(geometry,dict) else {"height":geometry,"slope":0.,"thickness":0.}
+            self.ledge_height = self.ledge_geometry["height"]
+            self._send({"action":"ledge",**self.ledge_geometry})
+
+    def publish_alignment(self, objects):
+        with self.lock:
+            self._send({"action":"alignment_frame","objects":objects})
 
     def set_sample_light(self, colour):
         with self.lock:

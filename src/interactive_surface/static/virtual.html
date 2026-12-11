@@ -27,10 +27,10 @@ const params=new URLSearchParams(location.search);let token=params.get('token')|
  if(light.ledge?.enabled){const [x1,y1]=map(.08,light.spawn_y),[x2,y2]=map(.32,light.spawn_y);ctx.strokeStyle='#b89a69';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();}
  return;
  } if(s.mode==='game'){board.style.display='none';gameCanvas.style.display='block';gameVisual=s;gameReceived=performance.now();return}board.style.display='block';gameCanvas.style.display='none';gameVisual=null;if(s.mode==='ledge'){
- const points=s.ledge_line.map(P).join(' ');
+ const points=(s.ledge_band||s.ledge_line).map(P).join(' ');
  board.innerHTML='<rect width="1000" height="1000" fill="#000"/><polyline points="'+points+'" stroke="#00eaff" stroke-width="4" fill="none"/>';
  return;
- }if(s.mode==='menu'){
+ }if(s.mode==='alignment'){board.innerHTML='<rect width="1000" height="1000" fill="#000"/>'+(s.alignment||[]).map(points=>'<polygon points="'+points.map(P).join(' ')+'" fill="none" stroke="#00ffaa" stroke-width="3"/>').join('');return;}if(s.mode==='menu'){
  const ns='http://www.w3.org/2000/svg', map=projectorMap(s.quad,innerWidth,innerHeight);
  const add=(name,attrs,text)=>{const el=document.createElementNS(ns,name);for(const [k,v] of Object.entries(attrs))el.setAttribute(k,v);if(text)el.textContent=text;board.append(el);};
  const points=(x,y,w,h)=>[[x,y],[x+w,y],[x+w,y+h],[x,y+h]].map(([a,b])=>map(a,b).map((v,i)=>v/(i?innerHeight:innerWidth)*1000).join(',')).join(' ');

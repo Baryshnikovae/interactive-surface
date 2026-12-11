@@ -43,6 +43,9 @@ class ProjectionWindow(QWidget):
         self.game_frame = {}
         self.active_point = None
         self.ledge_height = .5
+        self.ledge_slope = 0.
+        self.ledge_thickness = 0.
+        self.alignment_objects = []
         self.menu = {}
         self.setWindowTitle("Interactive Surface — Проекция")
         self.setCursor(Qt.CursorShape.BlankCursor)
@@ -79,10 +82,24 @@ class ProjectionWindow(QWidget):
             import numpy as np
             painter.fillRect(self.rect(), QColor("#000000"))
             matrix = homography(WALL, np.asarray(self.quad))
-            points = transform(matrix, [[0, self.ledge_height], [1, self.ledge_height]])
+            y, slope, thick = self.ledge_height, self.ledge_slope, self.ledge_thickness
+            points = transform(matrix, [[0,y-slope/2],[1,y+slope/2],[1,y+slope/2+thick],[0,y-slope/2+thick],[0,y-slope/2]])
             painter.setPen(QPen(QColor("#00eaff"), max(3, min(w, h)*.004)))
-            painter.drawLine(QPointF(points[0,0]*w,points[0,1]*h),
-                             QPointF(points[1,0]*w,points[1,1]*h))
+            for a,b in zip(points,points[1:]):
+                painter.drawLine(QPointF(a[0]*w,a[1]*h),QPointF(b[0]*w,b[1]*h))
+            painter.end()
+            return
+        if self.mode == "alignment":
+            from .geometry import homography, WALL, transform
+            import numpy as np
+            painter.fillRect(self.rect(), QColor("#000000"))
+            painter.setPen(QPen(QColor("#00ffaa"),3))
+            matrix=homography(WALL,np.asarray(self.quad))
+            for obj in self.alignment_objects:
+                points=transform(matrix,obj.get("corners",[]))
+                if len(points)==4:
+                    for a,b in zip(points,np.roll(points,-1,axis=0)):
+                        painter.drawLine(QPointF(a[0]*w,a[1]*h),QPointF(b[0]*w,b[1]*h))
             painter.end()
             return
         if self.mode == "menu":
@@ -212,10 +229,14 @@ def main():
                 if isinstance(idx,int) and 0<=idx<len(scr):
                     win.identity=idx+1
                     win.show_screen(scr[idx])
-            if typ=="mode" and cmd.get("mode") in ("calibrate","verify","ready","identify","background","game","menu","ledge"):
+            if typ=="mode" and cmd.get("mode") in ("calibrate","verify","ready","identify","background","game","menu","ledge","alignment"):
                 win.mode=cmd["mode"]
+            if typ=="alignment_frame":
+                win.alignment_objects=cmd.get("objects") or []
             if typ=="ledge":
                 win.ledge_height=cmd.get("height", .5)
+                win.ledge_slope=cmd.get("slope",0.)
+                win.ledge_thickness=cmd.get("thickness",0.)
             if typ=="sample_light":
                 win.sample_light=cmd.get("colour")
             if typ=="background" and cmd.get("background") in ("black", "white"):

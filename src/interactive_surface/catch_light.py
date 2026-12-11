@@ -16,8 +16,10 @@ class CatchLightRound:
         self.score = 0
         self.finished = False
         self.state = "falling"
-        self.spawn_y = min(450., max(150., self.ledge["height"] * H)) if self.ledge["enabled"] else 270.
-        self.x, self.y = 420., self.spawn_y + 35
+        ledge_bottom = (self.ledge["height"] + self.ledge.get("slope",0.)*(420./W-.5) + self.ledge.get("thickness",0.))*H
+        self.spawn_y = max(0., min(H-180.,ledge_bottom)) if self.ledge["enabled"] else 270.
+        self.spawn_offset = 145. if self.ledge["enabled"] else 35.
+        self.x, self.y = 420., self.spawn_y + self.spawn_offset
         self.vx, self.vy = 0., 0.
         self.home = (1270., 770.)
         self.track = None
@@ -76,7 +78,7 @@ class CatchLightRound:
                 if self.score>=self.settings.target_hits:
                     self.finished=True
                 else:
-                    self.x,self.y=420.,self.spawn_y+35
+                    self.x,self.y=420.,self.spawn_y+self.spawn_offset
                     self.release()
             return
         track=self.platform()
@@ -131,8 +133,18 @@ class CatchLightRound:
                         self.previous_track=None
             if self.y>930:
                 self.misses+=1
-                self.x,self.y=420.,self.spawn_y+35
+                self.x,self.y=420.,self.spawn_y+self.spawn_offset
                 self.vx=self.vy=0.
+
+        if self.ledge["enabled"] and self.state != "delivered":
+            bottom=(self.ledge["height"] + self.ledge.get("slope",0.)*(self.x/W-.5)
+                    + self.ledge.get("thickness",0.))*H
+            minimum=bottom+133.
+            if self.y<minimum:
+                self.y=minimum
+                if self.state=="riding":
+                    self.release(0,0)
+                self.vy=max(0.,self.vy)
 
     def hazard(self):
         return (800+430*math.sin(self.elapsed*.58), 530+95*math.sin(self.elapsed*.93))

@@ -196,9 +196,18 @@ def create_app(lan_url: str | None = None, controller: Controller | None = None,
     @app.post("/api/ledge", dependencies=[Depends(authorized)])
     def set_ledge(data: dict):
         try:
-            return c.set_ledge(data["enabled"], data["height"])
+            return c.set_ledge(data["enabled"], data["height"], data.get("slope",0.), data.get("thickness",0.), data.get("offset_x",0.), data.get("offset_y",0.))
         except (ValueError, KeyError, TypeError, OSError) as exc:
             raise HTTPException(400, str(exc)) from exc
+
+    @app.post("/api/alignment/{action}", dependencies=[Depends(authorized)])
+    def alignment(action: str):
+        if action not in ("start","frame","stop"):
+            raise HTTPException(404,"Неизвестная команда")
+        try:
+            return {"objects":c.alignment(action)}
+        except ValueError as exc:
+            raise HTTPException(400,str(exc)) from exc
 
     @app.post("/api/ledge/preview", dependencies=[Depends(authorized)])
     def preview_ledge(data: dict):
@@ -400,7 +409,13 @@ def create_app(lan_url: str | None = None, controller: Controller | None = None,
         output={"mode":p["mode"],"quad":p["quad"],"active":p["active"],"screen":p["screen"],"background":p["background"],"sample_light":p["sample_light"],"active_point":p["active_point"],"ledge_height":p["ledge_height"]}
         if p["mode"] == "ledge":
             h=homography(WALL, quad(p["quad"]))
-            output["ledge_line"]=transform(h, [[0,p["ledge_height"]],[1,p["ledge_height"]]]).tolist()
+            ledge=c.ledge
+            y,slope,thick=ledge["height"],ledge["slope"],ledge["thickness"]
+            output["ledge_line"]=transform(h, [[0,y-slope/2],[1,y+slope/2]]).tolist()
+            output["ledge_band"]=transform(h, [[0,y-slope/2],[1,y+slope/2],[1,y+slope/2+thick],[0,y-slope/2+thick],[0,y-slope/2]]).tolist()
+        if p["mode"] == "alignment":
+            h=homography(WALL,quad(p["quad"]))
+            output["alignment"]= [transform(h,obj["corners"]).tolist() for obj in c.input_objects("game") if len(obj.get("corners",[]))==4]
         if p["mode"] == "menu":
             output["menu"] = c.selection.frame
         if p["mode"] == "game":

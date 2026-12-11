@@ -33,7 +33,11 @@ class Controller:
         height = data.get("height", .5)
         self.ledge = {"enabled": data.get("enabled") is True,
                       "height": float(height) if isinstance(height, (int, float)) and 0 <= height <= 1 else .5}
+        for key in ("slope", "thickness", "offset_x", "offset_y"):
+            value = data.get(key, 0.)
+            self.ledge[key] = float(value) if isinstance(value, (int,float)) and not isinstance(value,bool) and -1 <= value <= 1 else 0.
         self.ledge_preview = None
+        self.alignment_preview = None
         self.theme_store = Store(self.store.path.with_name("theme-settings.json"))
         theme_data = self.theme_store.read()
         self.variants = theme_data.get("variants", {})
@@ -165,33 +169,79 @@ class Controller:
         if not self.verified:
             return []
         if self.recognition_v2.config(target):
-            return self.recognition_v2.objects(target)
-        state=self.recognition.state()
-        age=state["camera_latency_ms"]
-        if age is None or age>100:
-            return []
-        return [o for o in state["objects"] if o["last_seen_age_ms"]+age<=100
-                and (target!="menu" or o["state"]=="tracked")]
+            objects = self.recognition_v2.objects(target)
+        else:
+            state=self.recognition.state()
+            age=state["camera_latency_ms"]
+            if age is None or age>100:
+                return []
+            objects=[o for o in state["objects"] if o["last_seen_age_ms"]+age<=100
+                     and (target!="menu" or o["state"]=="tracked")]
+        if target != "game":
+            return objects
+        dx,dy=self.ledge["offset_x"],self.ledge["offset_y"]
+        if not (dx or dy):
+            return objects
+        corrected=[]
+        for obj in objects:
+            item=dict(obj)
+            for key in ("corners",):
+                if key in item:
+                    item[key]=[[x+dx,y+dy] for x,y in item[key]]
+            for key in ("center","a","b","selector"):
+                if key in item:
+                    item[key]=[item[key][0]+dx,item[key][1]+dy]
+            corrected.append(item)
+        return corrected
 
-    def set_ledge(self, enabled, height):
+    def set_ledge(self, enabled, height, slope=0., thickness=0., offset_x=0., offset_y=0.):
         import math
-        if type(enabled) is not bool or isinstance(height, bool) or not isinstance(height, (int, float)) or not math.isfinite(height) or not 0 <= height <= 1:
-            raise ValueError("Высота должна быть от 0 до 100%")
+        values=(height,slope,thickness,offset_x,offset_y)
+        limits=((0,1),(-.8,.8),(0,.3),(-.25,.25),(-.25,.25))
+        if type(enabled) is not bool or any(isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v) or not lo<=v<=hi for v,(lo,hi) in zip(values,limits)):
+            raise ValueError("Проверьте положение, толщину и смещение")
         with self.lock:
-            self.ledge_store.write({"enabled": enabled, "height": float(height)})
-            self.ledge = {"enabled": enabled, "height": float(height)}
+            self.ledge={"enabled":enabled,**dict(zip(("height","slope","thickness","offset_x","offset_y"),map(float,values)))}
+            self.ledge_store.write(self.ledge)
             if self.ledge_preview is not None:
-                self.projector.set_ledge_preview(float(height))
+                self.projector.set_ledge_preview(self.ledge)
             return self.ledge.copy()
+
+    def alignment(self, action):
+        with self.lock:
+            if action == "start":
+                if not self.verified or not self.projector.status()["active"]:
+                    raise ValueError("Сначала подключите экран и завершите совмещение")
+                if self.game.state()["phase"] in ("playing", "preview"):
+                    raise ValueError("Остановите игру перед проверкой")
+                if self.ledge_preview is not None:
+                    self.preview_ledge(False)
+                if self.alignment_preview is None:
+                    self.alignment_preview=self.projector.mode
+                self.projector.set_mode("alignment")
+            elif action == "frame":
+                if self.alignment_preview is None:
+                    raise ValueError("Сначала включите проверку")
+                objects=self.input_objects("game")
+                self.projector.publish_alignment(objects)
+                return objects
+            elif action == "stop" and self.alignment_preview is not None:
+                previous=self.alignment_preview
+                self.alignment_preview=None
+                if self.projector.mode == "alignment":
+                    self.projector.set_mode(previous)
+            return []
 
     def preview_ledge(self, enabled):
         with self.lock:
             if enabled:
+                if self.alignment_preview is not None:
+                    self.alignment("stop")
                 if not self.verified or not self.projector.status()["active"]:
                     raise ValueError("Сначала подключите экран и завершите совмещение")
                 if self.ledge_preview is None:
                     self.ledge_preview = self.projector.mode
-                self.projector.set_ledge_preview(self.ledge["height"])
+                self.projector.set_ledge_preview(self.ledge)
                 self.projector.set_mode("ledge")
             elif self.ledge_preview is not None:
                 previous = self.ledge_preview

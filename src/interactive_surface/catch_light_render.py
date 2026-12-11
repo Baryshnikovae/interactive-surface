@@ -122,11 +122,12 @@ def paint_light(p,snapshot):
         ellipse(p,x,y,3+i%3,3+i%3,QColor(255,215,140,alpha))
     # Place the upper path only when the physical ledge is enabled.
     if s["ledge"]["enabled"]:
-        y=s["spawn_y"]*1000
+        ledge=s["ledge"]
+        y=lambda x: (ledge["height"] + ledge.get("slope",0.)*(x/1600-.5))*1000
         p.setPen(QPen(QColor("#9a7951"),5,Qt.PenStyle.SolidLine,Qt.PenCapStyle.RoundCap))
-        p.drawLine(QPointF(130,y),QPointF(510,y))
+        p.drawLine(QPointF(130,y(130)),QPointF(510,y(510)))
         for x in (180,480):
-            leaf(p,x,y,.20,-25,"#789864")
+            leaf(p,x,y(x),.20,-25,"#789864")
     house(p,s["home"][0]*1600,s["home"][1]*1000,snapshot.get("score",0))
     for x,y,w in ((180,920,220),(1510,925,190),(1030,920,150)):
         if not draw_sprite(p, "flora", QRectF(x-w/2, y-w*.65, w, w*.67)):
