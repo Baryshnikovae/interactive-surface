@@ -5,7 +5,7 @@ const previewId = Array.from(crypto.getRandomValues(new Uint8Array(18)), byte=>b
 const fingers=new Map(), notice=t=>$('notice').textContent=t;
 async function api(path='',data){let opts={headers:{'X-Control-Token':token}};if(data!==undefined)opts={method:'POST',headers:{...opts.headers,'Content-Type':'application/json'},body:JSON.stringify(data)};let r=await fetch('/api/recognition-v2'+path,opts),v=await r.json();if(!r.ok)throw Error(typeof v.detail==='string'?v.detail:'Ошибка запроса');return v}
 const safe=f=>async(...args)=>{try{await f(...args)}catch(e){notice(e.message)}};
-async function refresh(){catalog=await api();const list=Object.values(catalog.profiles).filter(p=>!p.archived);$('profile').replaceChildren(new Option('Выберите настройку',''),...list.map(p=>new Option(p.name,p.id)));$('profile').value=profile?.id||'';$('status').textContent=!catalog.verified?'Сначала завершите настройку камеры и рабочей зоны.':catalog.runtime.hand_ready?'Камера готова. Режим руки доступен.':'Камера должна быть включена. Модель руки: '+(catalog.runtime.hand_ready?'готова':'не установлена');}
+async function refresh(){catalog=await api();const list=Object.values(catalog.profiles).filter(p=>!p.archived && (p.mode==='colour'||p.mode==='hybrid'));$('profile').replaceChildren(new Option('Выберите настройку',''),...list.map(p=>new Option(p.name,p.id)));$('profile').value=profile?.id||'';$('status').textContent=!catalog.verified?'Сначала завершите настройку камеры и рабочей зоны.':'Камера должна быть включена.';}
 function select(id) {
     stop();
     notice('');
@@ -20,7 +20,7 @@ function select(id) {
     $('tuning').hidden=mode==='shape'||mode==='hand';
     $('capture').hidden=mode==='hand';
     $('applied').textContent=profile?.stale?'Установка изменилась. Проверьте и сохраните настройку.':'';
-    for (const kind of ['colour','shape','hand']) {
+    for (const kind of ['colour']) {
         const selected = !!profile && (kind===mode || (kind==='colour' && mode==='hybrid'));
         $(kind).setAttribute('aria-pressed',String(selected));
     }
@@ -38,7 +38,7 @@ function colourConfig() {
 }
 function stop(){live=false;clearTimeout(timer);seq++}
 function gallery(){const s=profile?.samples.filter(id=>catalog.samples[id]?.annotations.length)||[];$('samples').replaceChildren(...s.map((id,i)=>{const b=document.createElement('button');b.textContent='Снимок '+(i+1);b.onclick=()=>showSample(id);return b}))}
-function showSample(id){stop();sample=id;$('image').src='/api/recognition-v2/frame/'+encodeURIComponent(id)+'?token='+encodeURIComponent(token);draw([]);resetZoom();$('instruction').textContent='Обведите пластинку рамкой: нажмите на один угол и проведите к противоположному.'}
+function showSample(id){stop();sample=id;$('image').src='/api/recognition-v2/frame/'+encodeURIComponent(id)+'?token='+encodeURIComponent(token);draw([]);resetZoom();$('instruction').textContent='Коснитесь цвета пластинки или обведите её рамкой.'}
 function draw(items,box){const svg=$('overlay');svg.replaceChildren();for(const [pts,cls] of [...items.map(x=>[x,'']),...(box?[[box,'selection']]:[])]){if(!pts||pts.length<3)continue;const n=document.createElementNS('http://www.w3.org/2000/svg','polygon');n.setAttribute('points',pts.map(p=>p.map(x=>x*1000).join(',')).join(' '));n.setAttribute('class',cls);svg.append(n)}}
 async function inspect(version) {
     if (version!==seq || !profile || !draft || (!live&&!sample)) return;
@@ -74,12 +74,12 @@ async function inspect(version) {
     }
 }
 function schedule(){clearTimeout(timer);const v=++seq;timer=setTimeout(()=>safe(inspect)(v),100)}
-$('profile').onchange=e=>select(e.target.value);for(const m of ['colour','shape','hand'])$(m).onclick=safe(()=>create(m));
+$('profile').onchange=e=>select(e.target.value);for(const m of ['colour'])$(m).onclick=safe(()=>create(m));
 $('capture').onclick=safe(async()=>{
     stop();
     const version=seq;
     const frame=await api('/capture',{
-        profile_id:profile.id,condition:'',temporary:true,confirm_light:false
+        profile_id:profile.id,condition:'',temporary:true,confirm_light:true
     });
     if (version!==seq) return;
     showSample(frame.id);
@@ -88,7 +88,7 @@ $('capture').onclick=safe(async()=>{
 $('live').onclick=()=>{if(!profile)return;live=true;resetZoom();$('instruction').textContent='Двигайте предмет перед камерой и смотрите на результат.';schedule()};
 $('apply').onclick=safe(async()=>{
     if (!profile) return;
-    if (mode!=='hand' && !colourConfig().footprint && !profile.applied)
+    if (mode!=='hand' && !colourConfig().positive.length)
         throw Error('Сначала сделайте снимок и выделите пластинку.');
     if (mode==='hand' && !catalog.runtime.hand_ready) throw Error('Модель руки не установлена.');
     $('apply').disabled=true;
@@ -117,11 +117,14 @@ view.onpointerup=safe(async e=>{
     }
     const start=gesture.start;
     gesture=null;
-    if (live || !sample || mode==='hand' || Math.hypot(point[0]-start[0],point[1]-start[1])<8) return;
+    if (live || !sample) return;
+    const pipette=Math.hypot(point[0]-start[0],point[1]-start[1])<8;
+    const picked=norm(point);
+    const points=pipette ? box([Math.max(0,picked[0]-.008),Math.max(0,picked[1]-.008)],[Math.min(1,picked[0]+.008),Math.min(1,picked[1]+.008)]) : box(norm(start),norm(point));
     const version=++seq;
     try {
         const learned=await api('/learn-plate',{
-            id:sample,profile_id:profile.id,points:box(norm(start),norm(point)),draft
+            id:sample,profile_id:profile.id,points,draft,pipette
         });
         if (version!==seq) return;
         draft=learned;
@@ -136,4 +139,14 @@ view.onpointerup=safe(async e=>{
     }
 });
 view.onpointercancel=()=>{fingers.clear();gesture=null;draw([])};view.onwheel=e=>{e.preventDefault();zoom(Math.exp(-e.deltaY*.002),...pos(e))};$('plus').onclick=()=>zoom(1.35,view.clientWidth/2,view.clientHeight/2);$('minus').onclick=()=>zoom(1/1.35,view.clientWidth/2,view.clientHeight/2);$('reset').onclick=resetZoom;
-safe(async()=>{const p=new URLSearchParams(location.search).get('token');if(p){sessionStorage.setItem('surfaceKey',p);history.replaceState(null,'',location.pathname)}token=sessionStorage.getItem('surfaceKey')||'';const s=await fetch('/api/session',{headers:{'X-Control-Token':token}}).then(r=>r.json());if(!s.authorized)throw Error('Откройте пульт через QR-код оператора.');token=s.token||token;sessionStorage.setItem('surfaceKey',token);await refresh();const active=catalog.active.game.find(id=>catalog.profiles[id]);select(active)})();
+safe(async()=>{const p=new URLSearchParams(location.search).get('token');if(p){sessionStorage.setItem('surfaceKey',p);history.replaceState(null,'',location.pathname)}token=sessionStorage.getItem('surfaceKey')||'';const s=await fetch('/api/session',{headers:{'X-Control-Token':token}}).then(r=>r.json());if(!s.authorized)throw Error('Откройте пульт через QR-код оператора.');token=s.token||token;sessionStorage.setItem('surfaceKey',token);await refresh();const active=catalog.active.game.find(id=>catalog.profiles[id]);if(active && ['colour','hybrid'].includes(catalog.profiles[active].mode))select(active);else if(catalog.verified)await create('colour');else select(null);if(catalog.verified){try{await api('/light',{mode:'light',colour:'#000000'});$('black').setAttribute('aria-pressed','true')}catch(e){notice(e.message)}}})();
+
+for (const [id,colour] of [['black','#000000'],['white','#ffffff']]) {
+    $(id).onclick=safe(async()=>{
+        await api('/light',{mode:'light',colour});
+        document.querySelectorAll('#black,#white').forEach(button=>button.setAttribute('aria-pressed',String(button.id===id)));
+    });
+}
+window.addEventListener('pagehide',()=>{
+    if(token)fetch('/api/recognition-v2/light',{method:'POST',keepalive:true,headers:{'X-Control-Token':token,'Content-Type':'application/json'},body:'{"mode":"restore"}'}).catch(()=>{});
+});

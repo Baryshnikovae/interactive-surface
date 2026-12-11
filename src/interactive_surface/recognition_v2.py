@@ -11,7 +11,7 @@ from .geometry import transform
 from .recognition import StableTracker
 
 MODES = ("colour", "shape", "hybrid", "hand")
-PLATE_GRACE_SECONDS = .12
+PLATE_GRACE_SECONDS = .20
 
 LIMITS = {"min_length": .028, "max_length": .35, "min_width": .008,
           "max_width": .16, "min_area": .00025, "max_area": .046,
@@ -102,8 +102,8 @@ def detect_plate(frame, profile, geometry, *, diagnostic=False, background=None)
     negatives = profile.get("negative",[])
     if mode != "shape" or negatives or diagnostic:
         hsv = cv2.cvtColor(frame,cv2.COLOR_BGR2HSV)
-        positive = colour_mask(hsv, positives)
-        rejected = colour_mask(hsv, negatives)
+        positive = cv2.bitwise_and(colour_mask(hsv, positives), roi)
+        rejected = cv2.bitwise_and(colour_mask(hsv, negatives), roi)
         colour = cv2.bitwise_and(positive,cv2.bitwise_not(rejected))
     else:
         positive = rejected = colour = np.zeros((h,w),np.uint8)
@@ -115,6 +115,7 @@ def detect_plate(frame, profile, geometry, *, diagnostic=False, background=None)
         if mode == "shape" or footprint:
             for band in cv2.split(cv2.cvtColor(frame,cv2.COLOR_BGR2Lab))[1:]:
                 edge |= cv2.Canny(band,18,55)
+        edge = cv2.bitwise_and(edge, roi)
         support = cv2.dilate(edge,np.ones((5,5),np.uint8))
     if mode == "shape":
         mask = cv2.morphologyEx(edge,cv2.MORPH_CLOSE,np.ones((3,3),np.uint8))
@@ -133,7 +134,7 @@ def detect_plate(frame, profile, geometry, *, diagnostic=False, background=None)
             # as a second proposal. Geometry still decides whether it is a plate.
             core_ranges = [[hue,max(1,min(2,radius*.45)),s,v,sm,vm]
                            for hue,radius,s,v,sm,vm in positives]
-            core = cv2.bitwise_and(colour_mask(hsv,core_ranges),cv2.bitwise_not(rejected))
+            core = cv2.bitwise_and(cv2.bitwise_and(colour_mask(hsv,core_ranges), roi),cv2.bitwise_not(rejected))
             masks.append(cv2.morphologyEx(core,cv2.MORPH_OPEN,np.ones((3,3),np.uint8)))
     excluded = [np.asarray(p,np.float32) for p in profile.get("zones",[])]
     candidates, debug = [], []

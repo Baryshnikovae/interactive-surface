@@ -29,7 +29,7 @@ def test_shape_multiple_colours_and_reject_large_or_clipped():
         value=track.update(found,1.034,g,"a")[0]
         assert value["eligible"] and abs(value["angle"]-31)<3
         assert track.update([],1.068,g,"a")[0]["state"]=="held"
-        assert not track.update([],1.17,g,"a")[0]["eligible"]
+        assert not track.update([],1.25,g,"a")[0]["eligible"]
     body=np.full((400,640,3),34,np.uint8)
     cv2.rectangle(body,(100,80),(460,350),(200,200,200),-1)
     assert not detect_plate(body,profile,g)[0]
@@ -173,7 +173,7 @@ def test_calibrated_plate_separates_similar_colour_and_keeps_identity():
     rotated = tracker.update(detect(280,27),1.135,geometry,"plate")[0]
     assert rotated["id"] == established["id"] and rotated["state"] == "tracked"
     assert 18 < rotated["angle"] < 29
-    assert tracker.update([],1.27,geometry,"plate") == []
+    assert tracker.update([],1.36,geometry,"plate") == []
 
 
 def test_working_snapshot_learning_and_atomic_activation(tmp_path, monkeypatch):
@@ -210,3 +210,16 @@ def test_working_snapshot_learning_and_atomic_activation(tmp_path, monkeypatch):
             assert ctl.profiles.read()["active"] == {"game":[profile["id"]],"menu":[profile["id"]]}
     finally:
         ctl.close()
+
+
+def test_colour_detection_ignores_outside_working_area():
+    frame = np.full((400,640,3),34,np.uint8)
+    cv2.rectangle(frame,(20,120),(145,150),(150,100,230),-1)
+    cv2.rectangle(frame,(260,180),(370,210),(150,100,230),-1)
+    quad=[[.3,0],[1,0],[1,1],[.3,1]]
+    matrix=np.array([[1/.7,0,-.3/.7],[0,1,0],[0,0,1]])
+    config={'mode':'colour','positive':[[168,8,90,90,255,255]]}
+    found,debug,masks=detect_plate(frame,config,Geometry(quad,matrix),diagnostic=True)
+    assert len(found)==1
+    assert not masks['colour'][:,:180].any()
+    assert all(min(p[0] for p in entry['points'])>=.29 for entry in debug)

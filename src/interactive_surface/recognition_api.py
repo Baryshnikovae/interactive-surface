@@ -183,10 +183,25 @@ def router(c, authorized):
             geom = Geometry(meta["context"]["quad"],np.asarray(meta["context"]["matrix"]),active["aspect"])
             # Learn colour from the interior and dimensions from the detected outline.
             center = points.mean(axis=0)
+            selection = polygon_mask(source.shape, points)
+            roi = geom.mask(source.shape[:2])
+            if cv2.countNonZero(cv2.bitwise_and(selection, roi)) < .98 * cv2.countNonZero(selection):
+                raise ValueError("Выделите область внутри рабочей зоны")
             interior = center + .40 * (points-center)
             if mode != "shape":
                 hsv = cv2.cvtColor(source,cv2.COLOR_BGR2HSV)
-                active["positive"] = [colour_range(hsv[polygon_mask(hsv.shape,interior)>0])]
+                colour = colour_range(hsv[polygon_mask(hsv.shape,interior)>0])
+                previous = list(active["positive"])
+                if len(previous) >= 32:
+                    raise ValueError("Достигнут предел образцов цвета")
+                active["positive"] = previous + [colour]
+                if data.get("pipette"):
+                    if condition:
+                        config["conditions"][condition] = settings(active,include_conditions=False)
+                    else:
+                        config.update(active)
+                    return settings(config)
+                active["positive"] = [colour]
             search = {**active,"mode":mode,"footprint":None,"zones":[],"negative":[],
                       "limits":{"min_ratio":1.15,"max_ratio":20.,"shape_quality":.60}}
             candidates,_,_ = detect_plate(source,search,geom)
@@ -200,7 +215,8 @@ def router(c, authorized):
             measured = [float(np.linalg.norm(np.subtract(best["a"],best["b"]))),2*best["half_width"]]
             if not .65 <= measured[0]/length <= 1.18 or not .42 <= measured[1]/width <= 1.18:
                 raise ValueError("Найденный контур выходит за рамку. Обведите пластинку целиком, не захватывая руку.")
-            active["footprint"] = measured
+            active["footprint"] = active.get("footprint") or measured
+            active["positive"] = previous + [colour] if mode != "shape" else active["positive"]
             if condition:
                 config["conditions"][condition] = settings(active,include_conditions=False)
             else:
