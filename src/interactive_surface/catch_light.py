@@ -111,7 +111,7 @@ class CatchLightRound:
         if self.state=="crossing":
             self.entry_time += dt
             t = min(1.,self.entry_time/.55)
-            self.x = self.settings.light_path_end*W+110*t
+            self.x = self.settings.light_path_end*W+190*t
             self.y = self.ledge_top(self.x)-RADIUS+(self.ledge.get("thickness",0.)*H+175)*t
             if t >= 1.:
                 self.release(70.,80.)
