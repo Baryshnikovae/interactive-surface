@@ -28,6 +28,11 @@ class Controller:
         self.camera = CameraService()
         self.projector = ProjectorService()
         self.store = store or Store()
+        self.camera_zoom_store = Store(self.store.path.with_name("camera-zoom.json"))
+        try:
+            self.camera.set_zoom(self.camera_zoom_store.read().get("zoom", 1.0))
+        except (ValueError, TypeError):
+            self.camera.set_zoom(1.0)
         self.ledge_store = Store(self.store.path.with_name("wall-ledge.json"))
         data = self.ledge_store.read()
         height = data.get("height", .5)
@@ -65,6 +70,9 @@ class Controller:
             game_settings = GameSettings.parse({**previous_game, **self.variants.get(theme, {}), "theme": theme})
         except ValueError:
             game_settings = GameSettings()
+        # Shorten the former default path; retain deliberately adjusted positions.
+        if game_settings.light_path_end == .26:
+            game_settings.light_path_end = .16
         # Earlier Createch builds forced 23 px in the browser. Migrate that
         # old theme-only value at startup too: the real Qt projector must use
         # the same new size even when nobody opens the web controls.
@@ -271,6 +279,17 @@ class Controller:
             self._restore_if_compatible()
             return result
 
+    def set_camera_zoom(self, value):
+        with self.lock:
+            if abs(float(value) - self.camera.zoom) < 0.0001:
+                return self.state()
+            self.camera.set_zoom(value)
+            self.camera_zoom_store.write({"zoom": self.camera.zoom})
+            self.game.stop()
+            self.verified = False
+            self.camera_quad = [p[:] for p in DEFAULT_CAMERA_QUAD]
+            return self.state()
+
     def open_projector(self, screen, windowed=False, expected=None):
         with self.lock:
             previous = self.projector.status()
@@ -291,7 +310,7 @@ class Controller:
         cam, pro = self.camera.status(), self.projector.status()
         if not cam["ready"] or not pro["active"]:
             return False
-        if data.get("camera_id") != cam["selected"] or data.get("camera_resolution") != cam["resolution"] or (not data.get("display") and data.get("screen_id") != pro["screen"]):
+        if abs(data.get("camera_zoom", 1.0) - cam["zoom"]) > .0001 or data.get("camera_id") != cam["selected"] or data.get("camera_resolution") != cam["resolution"] or (not data.get("display") and data.get("screen_id") != pro["screen"]):
             return False
         try:
             calibration = Calibration(data["camera_quad"], data["projector_quad"],
@@ -384,6 +403,7 @@ class Controller:
             payload = {
                 "timestamp": datetime.now(timezone.utc).isoformat(),
                 "camera_id":camera["selected"],
+                "camera_zoom":camera["zoom"],
                 "camera_resolution":list(calibration.camera_resolution),
                 "screen_id":projector["screen"],
                 "display":projector["display"],
@@ -413,7 +433,7 @@ class Controller:
                 raise ValueError("Нет сохранённой калибровки")
             camera=self.camera.status()
             projector=self.projector.status()
-            if data.get("camera_id")!=camera["selected"] or data.get("camera_resolution")!=camera["resolution"]:
+            if abs(data.get("camera_zoom", 1.0)-camera["zoom"]) > .0001 or data.get("camera_id")!=camera["selected"] or data.get("camera_resolution")!=camera["resolution"]:
                 raise ValueError("Камера или её разрешение изменились; настройте точки заново")
             if not data.get("display") and data.get("screen_id")!=projector["screen"]:
                 raise ValueError("Проекционный экран изменился; настройте точки заново")

@@ -101,3 +101,37 @@ def test_virtual_alignment_uses_corrected_coordinates(tmp_path):
             assert controller.projector.mode=='ready'
     finally:
         controller.close()
+
+
+def test_ledge_entry_advances_before_releasing():
+    from interactive_surface.catch_light import CatchLightRound
+    from interactive_surface.game import GameSettings
+    game = CatchLightRound(GameSettings(), {'enabled': True, 'height': .5, 'slope': .1, 'thickness': .06})
+    for _ in range(310):
+        game.step(1 / 120)
+    assert game.state == 'falling'
+    assert game.x >= game.settings.light_path_end * 1600 + 109
+    assert game.y - 133 >= game.ledge_top(game.x) + 60
+
+
+def test_camera_zoom_invalidates_old_calibration_and_persists(tmp_path):
+    store = Store(tmp_path / 'calibration.json')
+    controller = Controller(store)
+    try:
+        controller.select_camera('simulation', 1280, 720)
+        controller.open_projector('virtual')
+        controller.complete()
+        assert controller.verified
+        controller.set_camera_zoom(2)
+        assert not controller.verified
+        assert controller.camera.status()['zoom'] == 2
+        assert not controller._restore_if_compatible()
+        controller.complete()
+        assert controller.saved['camera_zoom'] == 2
+    finally:
+        controller.close()
+    again = Controller(store)
+    try:
+        assert again.camera.status()['zoom'] == 2
+    finally:
+        again.close()

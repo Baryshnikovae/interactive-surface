@@ -81,6 +81,8 @@ class CameraService:
         self.resolution = (1280, 720)
         self.simulation = False
         self.frame = None
+        self.raw_frame = None
+        self.zoom = 1.0
         self.frame_seq = 0
         self.frame_time = 0.0
         self.jpeg_cache = None
@@ -123,7 +125,8 @@ class CameraService:
                 self.simulation=simulation
                 self.selected=None if error else device_id
                 self.resolution=(width,height)
-                self.frame=frame
+                self.raw_frame=frame
+                self.frame=self._zoom_frame(frame) if frame is not None else None
                 self.frame_seq+=1
                 self.frame_time=time.monotonic()
                 self.jpeg_cache=None
@@ -145,13 +148,35 @@ class CameraService:
                     ok,frame=self.capture.read()
                     with self.lock:
                         if ok and frame is not None:
-                            self.frame=frame
+                            self.raw_frame=frame
+                            self.frame=self._zoom_frame(frame)
                             self.frame_seq+=1
                             self.frame_time=time.monotonic()
                             self.error=""
                         else:
                             self.error="Нет кадров. Проверьте подключение камеры"
             time.sleep(max(.002, 1 / 30 - (time.monotonic() - started)))
+
+    def _zoom_frame(self, frame):
+        if self.zoom <= 1.0001:
+            return frame
+        h, w = frame.shape[:2]
+        cw, ch = max(1, round(w/self.zoom)), max(1, round(h/self.zoom))
+        x, y = (w-cw)//2, (h-ch)//2
+        return cv2.resize(frame[y:y+ch, x:x+cw], (w,h), interpolation=cv2.INTER_LINEAR)
+
+    def set_zoom(self, value):
+        value = float(value)
+        if not np.isfinite(value) or not 1 <= value <= 3:
+            raise ValueError("Масштаб должен быть от 1 до 3")
+        with self.lock:
+            self.zoom = value
+            if self.raw_frame is not None:
+                self.frame = self._zoom_frame(self.raw_frame)
+                self.frame_seq += 1
+                self.jpeg_cache = None
+                self.jpeg_seq = -1
+        return self.status()
 
     def get_latest(self):
         with self.lock:
@@ -176,7 +201,7 @@ class CameraService:
     def status(self) -> dict:
         with self.lock:
             height, width = self.frame.shape[:2] if self.frame is not None else (self.resolution[1], self.resolution[0])
-            return {"selected": self.selected, "resolution": [width, height], "simulation": self.simulation, "error": self.error, "ready": self.frame is not None}
+            return {"selected": self.selected, "zoom": self.zoom, "resolution": [width, height], "simulation": self.simulation, "error": self.error, "ready": self.frame is not None}
 
     def close(self) -> None:
         self.running = False

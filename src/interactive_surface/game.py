@@ -43,7 +43,7 @@ class GameSettings:
     playlist: tuple[str, ...] = ("hole",)
     light_home_x: float = .79
     light_home_y: float = .77
-    light_path_end: float = .26
+    light_path_end: float = .16
     light_hazard_x: float = .50
     light_hazard_y: float = .53
     light_brightness: float = 1.35

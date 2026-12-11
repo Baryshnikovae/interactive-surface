@@ -170,7 +170,12 @@ def paint_light(p,snapshot):
         if s["state"]=="crossing" and s["ledge"].get("enabled"):
             from PySide6.QtGui import QPolygonF
             l=s["ledge"]; y=l["height"]*1000; slope=l.get("slope",0.)*1000; thick=l.get("thickness",0.)*1000
-            clip=QPainterPath(); clip.addRect(QRectF(0,0,1600,1000)); band=QPainterPath(); band.addPolygon(QPolygonF([QPointF(0,y-slope/2),QPointF(1600,y+slope/2),QPointF(1600,y+slope/2+thick),QPointF(0,y-slope/2+thick)])); p.setClipPath(clip.subtracted(band))
+            # Only show the upper half before the transition and the lower half after it.
+            # Nothing is projected onto the physical face of the ledge.
+            top = s.get("crossing_progress",0.) < .5
+            edge0=y-slope/2+(0 if top else thick); edge1=y+slope/2+(0 if top else thick)
+            limit=-1000 if top else 2000
+            clip=QPainterPath(); clip.addPolygon(QPolygonF([QPointF(0,limit),QPointF(1600,limit),QPointF(1600,edge1),QPointF(0,edge0)])); p.setClipPath(clip)
         creature(p,s["x"]*1600,s["y"]*1000,s["state"],t)
         p.restore()
     if snapshot.get("phase")=="won":

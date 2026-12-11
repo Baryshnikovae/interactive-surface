@@ -233,6 +233,13 @@ def create_app(lan_url: str | None = None, controller: Controller | None = None,
         except ValueError as exc:
             raise HTTPException(400,str(exc)) from exc
 
+    @app.post("/api/camera/zoom", dependencies=[Depends(authorized)])
+    def camera_zoom(data: dict):
+        try:
+            return c.set_camera_zoom(data.get("zoom"))
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+
     @app.get("/api/camera/frame")
     def camera_frame(request: Request):
         authorized(request)

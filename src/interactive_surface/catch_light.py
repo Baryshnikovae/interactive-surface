@@ -111,10 +111,10 @@ class CatchLightRound:
         if self.state=="crossing":
             self.entry_time += dt
             t = min(1.,self.entry_time/.55)
-            self.x = self.settings.light_path_end*W+45*t
+            self.x = self.settings.light_path_end*W+110*t
             self.y = self.ledge_top(self.x)-RADIUS+(self.ledge.get("thickness",0.)*H+175)*t
             if t >= 1.:
-                self.release(35.,80.)
+                self.release(70.,80.)
             return
         if self.state=="delivered":
             self.wait-=dt
@@ -196,7 +196,7 @@ class CatchLightRound:
         return {"light":{"x":self.x/W,"y":self.y/H,"state":self.state,
                          "slide":self.slide,"elapsed":self.elapsed,"home":[self.home[0]/W,self.home[1]/H],
                          "hazard":[hx/W,hy/H],"ledge":self.ledge,"spawn_y":self.spawn_y/H,
-                         "path_end":self.settings.light_path_end,"brightness":self.settings.light_brightness,
+                         "crossing_progress": min(1., self.entry_time/.55) if self.state == "crossing" else 0., "path_end":self.settings.light_path_end,"brightness":self.settings.light_brightness,
                          "misses":self.misses},
                 "score":self.score,"target":self.settings.target_hits,"balls":[],"goal":[.8,.77,45],
                 "culled":self.misses,"spawned":self.score+1,"obstacles":int(self.track is not None),"hits_fx":0}
